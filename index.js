@@ -14,6 +14,7 @@
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import os from 'node:os'
 import { assertPlainPath } from './path-safety.js'
 
 export const inject = [
@@ -36,6 +37,9 @@ const MAX_BATCH = 500
 const ARCHIVE_SET_TIMEOUT_MS = 4000
 const LOG_FILE = /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/
 const LOCK_FILES = new Set(['session.lock'])
+// OS metadata the file manager drops into folders it has opened (macOS Finder, Windows Explorer).
+// Not session data: removed together with the logs so the emptied directory can be rmdir'd.
+const OS_METADATA = /^(?:\.DS_Store|\._.+|Icon\r|\.localized|Thumbs\.db|desktop\.ini)$/
 const CACHE_DOMAIN = 'session_projcache'
 const CACHE_TABLE = 'sessions'
 
@@ -53,6 +57,10 @@ async function generationPlan(directory, current) {
   await assertPlainPath(directory)
   const files = []
   for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+    if (entry.isFile() && OS_METADATA.test(entry.name)) {
+      files.unshift(path.join(directory, entry.name))
+      continue
+    }
     if (!entry.isFile() || (!LOCK_FILES.has(entry.name) && !LOG_FILE.test(entry.name))) {
       throw new Error(`Unrecognized session directory entry: ${entry.name}`)
     }
@@ -64,6 +72,54 @@ async function generationPlan(directory, current) {
 }
 
 export function apply(ctx) {
+  // DSH builds before 0.2.1-rc.5 (e.g. the rc.2 engine in Harness Studio 0.3.4) return
+  // stat() snapshots without `location`. Rebuild it the way the JSONL backend's own
+  // findLog does: <root>/<project dir>/<session id>/session[.vN].jsonl[.zstd].
+  function sessionsRoot() {
+    const p = ctx.sessionPersistence
+    for (const candidate of [p?.root, p?.backend?.root, p?.inner?.root]) {
+      if (typeof candidate === 'string' && path.isAbsolute(candidate)) return candidate
+    }
+    return path.join(os.homedir(), '.harness-studio', 'sessions')
+  }
+
+  async function locateLog(sessionId) {
+    const root = sessionsRoot()
+    let projects
+    try {
+      projects = await fs.readdir(root, { withFileTypes: true })
+    } catch (error) {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    }
+    const version = (name) => Number(/\.v(\d+)\./.exec(name)?.[1] ?? 0)
+    const matches = []
+    for (const project of projects) {
+      if (!project.isDirectory()) continue
+      const dir = path.join(root, project.name, sessionId)
+      let entries
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true })
+      } catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') continue
+        throw error
+      }
+      const logs = entries.filter((entry) => entry.isFile() && LOG_FILE.test(entry.name)).map((entry) => entry.name)
+      if (logs.length === 0) continue
+      logs.sort((left, right) => version(right) - version(left))
+      matches.push(path.join(dir, logs[0]))
+    }
+    if (matches.length > 1) throw new Error(`Session ${sessionId} appears in more than one project directory`)
+    return matches[0]
+  }
+
+  async function statSession(sessionId) {
+    const snapshot = await ctx.sessionPersistence.stat(sessionId)
+    if (snapshot === undefined || snapshot.location !== undefined) return snapshot
+    const file = await locateLog(sessionId)
+    return file === undefined ? snapshot : { ...snapshot, location: { kind: 'jsonl', path: file } }
+  }
+
   function isLive(sessionId) {
     return ctx.agents?.get(sessionId) !== undefined || ctx.sessions.get(sessionId) !== undefined
   }
@@ -102,7 +158,7 @@ export function apply(ctx) {
   async function inspect(sessionId) {
     let snapshot
     try {
-      snapshot = await ctx.sessionPersistence.stat(sessionId)
+      snapshot = await statSession(sessionId)
     } catch (error) {
       throw new Error(`STAT_INSPECTION_FAILED: ${error.message}`, { cause: error })
     }
@@ -243,7 +299,7 @@ export function apply(ctx) {
 
     try {
       if (facts.logFound && handle !== undefined) {
-        const locked = await ctx.sessionPersistence.stat(sessionId)
+        const locked = await statSession(sessionId)
         if (handle.id !== sessionId || ownedDirectory(sessionId, locked) !== facts.directory) {
           throw new Error('Session location changed before acquiring the writer lock')
         }
@@ -273,7 +329,7 @@ export function apply(ctx) {
     // Re-verify: the log must really be gone before registry state is touched.
     let after
     try {
-      after = await ctx.sessionPersistence.stat(sessionId)
+      after = await statSession(sessionId)
     } catch (error) {
       return {
         ok: false,
