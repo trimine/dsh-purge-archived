@@ -35,7 +35,7 @@ function harness(fetchImpl = async () => ({ ok: true, json: async () => ({ ok: t
     },
     expose: value => { api = value },
   }
-  vm.runInNewContext(source.replace('    return {\n      inject:', '    expose({ postJson, requestPurge, retryIds, copy, setPending, store, PurgeDialog, PurgePage, CopyButton });\n    return {\n      inject:'), sandbox)
+  vm.runInNewContext(source.replace(/    return \{\r?\n      inject:/, '    expose({ postJson, requestPurge, retryIds, copy, setPending, store, PurgeDialog, PurgePage, CopyButton, prepareMenu, describeFailure, selectableRow, stateLabel });\n    return {\n      inject:'), sandbox)
   plugin.apply({ locale, effect: () => {}, slots: { inject: () => {} } })
   return { api, effects, handlers, timers, state, document, render: (component, props = {}) => { cursor = 0; return component(props) } }
 }
@@ -68,7 +68,7 @@ test('scan disabled capability disables page deletion controls and displays expl
   await new Promise(resolve => setImmediate(resolve))
   const tree = h.render(h.api.PurgePage)
   assert.ok(nodes(tree).some(n => n.props.role === 'status' && n.children[0].includes('不支持删除')))
-  const controls = nodes(tree).filter(n => n.type === 'button' && n.children.some(c => typeof c === 'string' && /删除所选|清理全部/.test(c)))
+  const controls = nodes(tree).filter(n => n.type === 'button' && n.children.some(c => typeof c === 'string' && /删除所选|清理无日志条目/.test(c)))
   assert.equal(controls.length, 2)
   assert.ok(controls.every(n => n.props.disabled))
 })
@@ -171,9 +171,9 @@ test('dialog wraps focus and restores its connected opener on disposal', () => {
 })
 
 test('page excludes live entries, caps selection and copies raw file paths', async () => {
-  const entries = Array.from({ length: 502 }, (_, i) => ({ sessionId: String(i), live: i === 0, logFound: false }))
+  const entries = Array.from({ length: 502 }, (_, i) => ({ sessionId: String(i), archived: true, live: i === 0, logFound: false }))
   entries[1].files = [{ path: 'C:\\logs\\session.jsonl', bytes: 1024 }]
-  const h = harness(async () => ({ ok: true, json: async () => ({ ok: true, entries }) }))
+  const h = harness(async () => ({ ok: true, json: async () => ({ ok: true, deletionAvailable: true, entries }) }))
   h.render(h.api.PurgePage)
   const cleanup = h.effects[0]()
   await new Promise(resolve => setImmediate(resolve))
@@ -188,4 +188,88 @@ test('page excludes live entries, caps selection and copies raw file paths', asy
   assert.ok(copy)
   assert.equal(copy.props.value.includes('KB'), false)
   cleanup()
+})
+
+const archivedRow = (sessionId, fields = {}) => ({
+  sessionId, archived: true, live: false, resident: false, logFound: true, ...fields,
+})
+const response = payload => ({ ok: true, json: async () => payload })
+const pageData = entries => ({ ok: true, deletionAvailable: true, deferAvailable: true, entries })
+
+test('only verified rows are selectable and idle is distinct from running', () => {
+  const { api } = harness()
+  const data = pageData([])
+  const idle = archivedRow('idle', { resident: true })
+  assert.equal(api.selectableRow(idle, data), true)
+  assert.equal(api.selectableRow(idle, { deferAvailable: false }), false)
+  assert.equal(api.stateLabel(idle), '空闲 · 已加载')
+  for (const fields of [{ live: true }, { archived: false }, { pending: true }, { problem: 'bad' }, { logFound: undefined }]) {
+    assert.equal(api.selectableRow(archivedRow('x', fields), data), false)
+  }
+  assert.equal(api.stateLabel({ live: true, activity: ['job'] }), '有后台任务')
+  assert.match(api.describeFailure({ code: 'LOCK_UNAVAILABLE', message: 'invalid log' }), /invalid log/)
+  assert.doesNotMatch(api.describeFailure({ code: 'SESSION_IN_USE' }), /运行中/)
+})
+
+test('single menu requires explicit confirmation and only requests restart for the chosen idle row', async () => {
+  const calls = []
+  const h = harness(async (url, options) => {
+    calls.push([url, JSON.parse(options.body)])
+    if (url.endsWith('/scan')) return response(pageData([archivedRow('other'), archivedRow('x', { resident: true })]))
+    return response({ ok: true, results: [{ sessionId: 'x', ok: true, reason: 'deferred' }] })
+  })
+  await h.api.prepareMenu('x', '准备清理')
+  assert.equal(calls.length, 1)
+  const tree = h.render(h.api.PurgeDialog)
+  const button = nodes(tree).find(node => node.type === 'button' && node.children.includes('下次启动时删除'))
+  assert.ok(button)
+  await button.props.onClick()
+  assert.deepEqual(calls[1], ['/dsh-purge-archived/delete', { sessionIds: ['x'], restartIds: ['x'] }])
+  assert.match(h.api.store.pending.blocked, /已删除 0 个，待重启删除 1 个/)
+  assert.equal(nodes(h.render(h.api.PurgeDialog)).filter(node => node.type === 'button').length, 1)
+})
+
+test('active schedule menu explains what to do and does not offer deletion', async () => {
+  const h = harness(async () => response(pageData([archivedRow('x', { live: true, activity: ['schedule'] })])))
+  await h.api.prepareMenu('x', 'x')
+  assert.match(h.api.store.pending.blocked, /暂停或取消/)
+  assert.equal(nodes(h.render(h.api.PurgeDialog)).filter(node => node.type === 'button').length, 1)
+})
+
+test('a mixed batch reports both results and retains successful counts across partial retry', async () => {
+  const calls = []
+  const h = harness(async (_, options) => {
+    calls.push(JSON.parse(options.body))
+    return calls.length === 1 ? response({ ok: false, results: [
+      { sessionId: 'a', ok: true, reason: 'archived' },
+      { sessionId: 'b', ok: true, reason: 'deferred' },
+      { sessionId: 'c', ok: false, code: 'CLEANUP_FAILED' },
+    ] }) : response({ ok: true, results: [{ sessionId: 'c', ok: true, reason: 'dangling' }] })
+  })
+  h.api.store.deletionAvailable = true
+  h.api.setPending({ ids: ['a', 'b', 'c'], rows: [archivedRow('a'), archivedRow('b', { resident: true }), archivedRow('c', { logFound: false })] })
+  const render = () => nodes(h.render(h.api.PurgeDialog))
+  const confirm = () => render().filter(node => node.type === 'button').at(-1).props.onClick()
+  assert.ok(render().some(node => node.children.includes('立即删除 2 个，重启时删除 1 个')))
+  await confirm()
+  assert.deepEqual(calls[0], { sessionIds: ['a', 'b', 'c'], restartIds: ['b'], missingIds: ['c'] })
+  assert.match(render().find(node => node.props.role === 'status').children[0], /已删除 1 个，待重启删除 1 个，失败或未确认 1 个/)
+  await confirm()
+  assert.deepEqual(calls[1], { sessionIds: ['c'], missingIds: ['c'] })
+  assert.match(h.api.store.pending.blocked, /已删除 2 个，待重启删除 1 个，失败或未确认 0 个/)
+})
+
+test('pending rows offer undo without sending a deletion request', async () => {
+  const calls = []
+  const h = harness(async (url, options) => {
+    calls.push([url, JSON.parse(options.body)])
+    return response(pageData([archivedRow('x', { pending: true })]))
+  })
+  h.render(h.api.PurgePage)
+  h.effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  const page = nodes(h.render(h.api.PurgePage))
+  assert.equal(page.find(node => node.type === 'input').props.disabled, true)
+  await page.find(node => node.children.includes('撤销')).props.onClick()
+  assert.deepEqual(calls[1], ['/dsh-purge-archived/cancel', { sessionId: 'x' }])
 })

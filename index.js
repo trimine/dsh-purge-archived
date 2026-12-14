@@ -15,26 +15,29 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { assertPlainPath } from './path-safety.js'
+import { fingerprint, openPending } from './pending.js'
 
 export const inject = [
   'webServer',
-  'connection',
   'workspaceRegistry',
-  'workspaceController',
   'sessionQuery',
+  'sessionProjections',
+  'sessionProjectionCache',
   'sessionPersistence',
   'sessions',
   'agents',
+  'schedule',
+  'storage',
   'storageDomain',
 ]
 
 const ROUTE_DELETE = '/dsh-purge-archived/delete'
 const ROUTE_SCAN = '/dsh-purge-archived/scan'
+const ROUTE_CANCEL = '/dsh-purge-archived/cancel'
 const SAFE_SESSION_ID = /^session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_BODY_BYTES = 64 * 1024
 const MAX_BATCH = 500
-const ARCHIVE_SET_TIMEOUT_MS = 4000
-const LOG_FILE = /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/
+const LOG_FILE = /^session(?:\.v[1-9]\d*)?\.jsonl(?:\.zstd)?$/
 const LOCK_FILES = new Set(['session.lock'])
 const CACHE_DOMAIN = 'session_projcache'
 const CACHE_TABLE = 'sessions'
@@ -49,23 +52,88 @@ function ownedDirectory(id, snapshot) {
   return path.dirname(file)
 }
 
-async function generationPlan(directory, current) {
+async function generationPlan(directory, snapshot) {
   await assertPlainPath(directory)
+  const current = snapshot.location.path
   const files = []
+  const identities = []
+  let sizeBytes = 0
+  let updatedAt = 0
   for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-    if (!entry.isFile() || (!LOCK_FILES.has(entry.name) && !LOG_FILE.test(entry.name))) {
+    const lock = LOCK_FILES.has(entry.name)
+    if (!entry.isFile() || (!lock && (!LOG_FILE.test(entry.name) ||
+        entry.name.endsWith('.zstd') !== current.endsWith('.zstd')))) {
       throw new Error(`Unrecognized session directory entry: ${entry.name}`)
     }
-    if (!LOCK_FILES.has(entry.name)) files.push(path.join(directory, entry.name))
+    const file = path.join(directory, entry.name)
+    const info = await fs.lstat(file, { bigint: true })
+    if (!info.isFile() || info.nlink !== 1n) throw new Error(`Refusing linked file: ${entry.name}`)
+    files.push({ path: file, bytes: Number(info.size), lock })
+    if (lock) continue
+    sizeBytes += Number(info.size)
+    updatedAt = Math.max(updatedAt, Number(info.mtimeMs))
+    identities.push([entry.name, info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':'))
   }
-  if (!files.includes(current)) throw new Error('The selected log is missing')
+  if (!files.some(file => file.path === current)) throw new Error('The selected log is missing')
   // Keep the backend's selected generation until last so an interrupted purge remains discoverable.
-  return [...files.filter(file => file !== current), current]
+  const paths = files.filter(file => !file.lock && file.path !== current).map(file => file.path)
+  return { files, sizeBytes, updatedAt, paths: [...paths, current], identity: fingerprint(snapshot, identities) }
 }
 
-export function apply(ctx) {
-  function isLive(sessionId) {
-    return ctx.agents?.get(sessionId) !== undefined || ctx.sessions.get(sessionId) !== undefined
+export async function apply(ctx) {
+  let pending
+  let queue = Promise.resolve()
+  let stopping = false
+  const deferredFailures = new Map()
+  let current
+  try {
+    pending = await openPending(ctx)
+  } catch (error) {
+    ctx.logger.warn(`purge-archived: restart deletion unavailable: ${String(error)}`)
+  }
+  ctx.effect(() => async () => {
+    stopping = true
+    await queue
+    await pending?.close()
+  }, 'purge-archived: drain operations and close storage')
+
+  // This event runs inside the registry mutation. Never wait for the purge
+  // queue here, since a purge itself ends with unarchiveSession().
+  ctx.on('workspace/session-unarchiving', async ({ sessionId }) => {
+    if (current?.id === sessionId && !current.finalizing) {
+      if (current.deleting) throw new Error('Archive deletion in progress')
+      current.cancelled = true
+    }
+    deferredFailures.delete(sessionId)
+    await pending?.cancel(sessionId)
+  })
+
+  function archiveIds() {
+    const ids = ctx.workspaceRegistry.archivedSessionIds
+    if (!Array.isArray(ids)) throw new Error('ARCHIVE_STATE_UNAVAILABLE')
+    return ids
+  }
+
+  function archived(id) {
+    return !stopping && !current?.cancelled && archiveIds().includes(id)
+  }
+
+  // The Web controller can keep an idle Agent and its writer for the lifetime
+  // of the Host. Only its creator owns the AgentHandle that can release it.
+  function localState(id) {
+    const agent = ctx.agents.get(id)
+    const resident = agent !== undefined || ctx.sessions.get(id) !== undefined
+    return { resident, running: agent?.status === 'running', unknown: agent !== undefined &&
+      agent.status !== 'idle' && agent.status !== 'running' }
+  }
+
+  async function activity(id) {
+    const work = await ctx.waterfall('workspace/session-activity', { sessionId: id }, () => Promise.resolve([]))
+    if (!Array.isArray(work)) throw new Error('ACTIVITY_UNAVAILABLE')
+    const { resident, running, unknown } = localState(id)
+    const kinds = work.map(item => item.kind)
+    if (running && !kinds.includes('turn')) kinds.push('turn')
+    return { resident, live: kinds.length > 0, activity: kinds, unknown }
   }
 
   function cacheTable() {
@@ -76,224 +144,219 @@ export function apply(ctx) {
     }
   }
 
-  /**
-   * Read the registry's durable archive set from the controller's own baseline
-   * frame; the registry exposes no direct getter.
-   */
-  async function readArchiveSet() {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), ARCHIVE_SET_TIMEOUT_MS)
-    try {
-      for await (const frame of ctx.workspaceController.follow(controller.signal)) {
-        if (frame.type === 'baseline' || frame.type === 'replace') {
-          return new Set(frame.value.archivedSessionIds)
-        }
-      }
-      throw new Error('ARCHIVE_STATE_UNAVAILABLE')
-    } catch (error) {
-      throw new Error('ARCHIVE_STATE_UNAVAILABLE', { cause: error })
-    } finally {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }
-
   /** On-disk facts for one Session, taken from the backend's own location. */
   async function inspect(sessionId) {
-    let snapshot
-    try {
-      snapshot = await ctx.sessionPersistence.stat(sessionId)
-    } catch (error) {
-      throw new Error(`STAT_INSPECTION_FAILED: ${error.message}`, { cause: error })
-    }
+    const snapshot = await ctx.sessionPersistence.stat(sessionId)
     if (snapshot === undefined) {
+      // JSONL can omit an unreadable header from stat(). This is not a missing log.
+      if (await ctx.sessionPersistence.hasStoredJsonl?.(sessionId)) throw new Error('UNREADABLE_LOG')
       return { logFound: false, sizeBytes: 0, updatedAt: 0, directory: undefined, files: [] }
     }
-    const location = snapshot.location
-    if (location === undefined || typeof location.path !== 'string') {
-      throw new Error('SESSION_LOCATION_UNAVAILABLE')
-    }
     const directory = ownedDirectory(sessionId, snapshot)
-    await assertPlainPath(directory)
-    const files = []
-    let sizeBytes = 0
-    let updatedAt = 0
-    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-      if (!entry.isFile()) continue
-      const filePath = path.join(directory, entry.name)
-      const info = await fs.stat(filePath)
-      files.push({ path: filePath, bytes: info.size, lock: LOCK_FILES.has(entry.name) })
-      if (LOCK_FILES.has(entry.name)) continue
-      sizeBytes += info.size
-      updatedAt = Math.max(updatedAt, info.mtimeMs)
-    }
-    return { logFound: true, sizeBytes, updatedAt, directory, files, current: location.path, formatStatus: snapshot.formatStatus }
+    const plan = await generationPlan(directory, snapshot)
+    return { logFound: true, ...plan, directory, header: snapshot.header, formatStatus: snapshot.formatStatus }
   }
 
-  async function readTitle(sessionId) {
+  function projectedTitle(id, header) {
     try {
-      const results = await ctx.sessionQuery.readTitleSnapshots([sessionId])
-      const result = results[0]
-      if (result?.status !== 'fulfilled') return undefined
-      const title = result.value.title?.title
-      return typeof title === 'string' && title.length > 0 ? title : undefined
+      const session = ctx.sessions.get(id)
+      const block = session ? ctx.sessionProjections.getProjections(session, ['title'])
+        : ctx.sessionProjections.getProjectionsFromCache(header, ['title'], { acceptLowerFormatVersion: true })
+      if (!block?.error) return block?.values.title
     } catch {
-      return undefined
+      // Fallback for missing or unregistered projections is batched below.
     }
   }
 
-  /**
-   * Every archived id, plus any Workspace membership whose stored log is
-   * already gone (a dangling registry entry). An ordinary, still-stored,
-   * unarchived conversation is excluded.
-   */
+  /** Only the durable archive set grants authority, even for missing logs. */
   async function scanEntries() {
-    const archiveSet = await readArchiveSet()
-    const workspaces = ctx.workspaceRegistry.list()
-    const candidates = new Map()
-    for (const sessionId of archiveSet) candidates.set(sessionId, true)
-    for (const workspace of workspaces) {
-      for (const sessionId of workspace.sessionIds) {
-        if (!candidates.has(sessionId)) candidates.set(sessionId, false)
+    const archiveSet = new Set(archiveIds())
+    const memberships = new Map()
+    for (const workspace of ctx.workspaceRegistry.list()) {
+      for (const id of workspace.sessionIds) {
+        if (!archiveSet.has(id)) continue
+        if (!memberships.has(id)) memberships.set(id, [])
+        memberships.get(id).push(workspace.title)
       }
     }
 
     const table = cacheTable()
     const entries = []
-    for (const [sessionId, archived] of candidates) {
+    const missingTitles = []
+    for (const sessionId of archiveSet) {
       if (typeof sessionId !== 'string' || !SAFE_SESSION_ID.test(sessionId)) continue
-      const facts = await inspect(sessionId)
-      const live = isLive(sessionId)
-      if (!archived && (facts.logFound || live)) continue
-      const workspaceTitles = workspaces
-        .filter((workspace) => workspace.sessionIds.includes(sessionId))
-        .map((workspace) => workspace.title)
+      const workspaceTitles = memberships.get(sessionId) ?? []
       const entry = {
-        sessionId,
-        archived,
-        logFound: facts.logFound,
-        live,
-        cacheFound: table?.get(sessionId) !== undefined,
-        inWorkspaces: workspaceTitles.length,
-        workspaceTitles,
-        sizeBytes: facts.sizeBytes,
-        updatedAt: facts.updatedAt,
-        directories: facts.directory === undefined ? [] : [facts.directory],
-        files: facts.files,
-        ...(facts.formatStatus === undefined ? {} : { formatStatus: facts.formatStatus }),
+        sessionId, archived: true, inWorkspaces: workspaceTitles.length, workspaceTitles,
+        sizeBytes: 0, updatedAt: 0, pending: pending?.has(sessionId) ?? false,
+        deferredFailure: deferredFailures.get(sessionId),
       }
-      const title = facts.logFound ? await readTitle(sessionId) : undefined
-      if (title !== undefined) entry.title = title
+      try {
+        const state = await activity(sessionId)
+        Object.assign(entry, state)
+        if (state.unknown) throw new Error('ACTIVITY_UNAVAILABLE')
+        const facts = await inspect(sessionId)
+        entry.logFound = facts.logFound
+        entry.cacheFound = table && table.get(sessionId) !== undefined
+        entry.directories = facts.directory ? [facts.directory] : []
+        entry.files = facts.files
+        entry.sizeBytes = facts.sizeBytes
+        entry.updatedAt = facts.updatedAt
+        if (facts.logFound) {
+          const { version, createdAt, cwd } = facts.header
+          entry.header = { formatVersion: version, createdAt, cwd, formatStatus: facts.formatStatus }
+          entry.formatStatus = facts.formatStatus
+          entry.title = projectedTitle(sessionId, facts.header)
+          if (entry.title === undefined) missingTitles.push(entry)
+        } else if (state.resident) {
+          throw new Error('SESSION_LOCATION_UNAVAILABLE')
+        }
+      } catch (error) {
+        entry.problem = error.message || String(error)
+      }
       entries.push(entry)
     }
-
+    if (missingTitles.length) {
+      try {
+        const results = await ctx.sessionQuery.readTitleSnapshots(missingTitles.map(row => row.sessionId))
+        for (const [i, row] of missingTitles.entries()) {
+          const result = results[i]
+          if (result?.status === 'fulfilled' && result.value.session.id === row.sessionId) {
+            row.title = result.value.title?.title
+          }
+        }
+      } catch { /* Titles are optional. */ }
+    }
     entries.sort((left, right) => right.updatedAt - left.updatedAt)
     return {
-      deletionAvailable: true,
+      deletionAvailable: table !== undefined,
+      deferAvailable: pending !== undefined,
       archiveVerified: true,
       archivedCount: archiveSet.size,
       entries,
-      danglingCount: entries.filter((entry) => !entry.logFound && !entry.live).length,
+      danglingCount: entries.filter(entry => entry.logFound === false && !entry.live && !entry.problem).length,
       totalBytes: entries.reduce((sum, entry) => sum + entry.sizeBytes, 0),
     }
   }
 
-  /**
-   * Delete one archived Session. The stored log is removed while the backend's
-   * exclusive write lock is held; registry state follows, then everything is
-   * re-verified.
-   */
-  async function purgeOne(sessionId, archiveSet) {
+  // Called serially, including startup replay. No Host Agent is stopped here.
+  async function attempt(sessionId, options = {}) {
     if (typeof sessionId !== 'string' || !SAFE_SESSION_ID.test(sessionId)) {
       return { ok: false, sessionId, code: 'INVALID_SESSION_ID' }
     }
-    if (!archiveSet.has(sessionId)) {
-      return { ok: false, sessionId, code: 'NOT_ARCHIVED' }
+    current = { id: sessionId }
+    try {
+      return await purgeOne(sessionId, options)
+    } catch (error) {
+      return { ok: false, sessionId, code: 'CLEANUP_FAILED', message: String(error) }
+    } finally {
+      current = undefined
     }
-    if (isLive(sessionId)) {
-      return { ok: false, sessionId, code: 'SESSION_IN_USE' }
+  }
+
+  async function purgeOne(sessionId, { defer, expected, onlyMissing }) {
+    const removed = []
+    const fail = (code, message) => ({ ok: false, sessionId, code, message, removed })
+    if (!archived(sessionId)) return fail('NOT_ARCHIVED')
+    if (pending?.has(sessionId)) return fail('ALREADY_PENDING')
+    const table = cacheTable()
+    if (!table) return fail('UNSUPPORTED_SAFE_DELETE')
+    let state
+    try {
+      state = await activity(sessionId)
+    } catch (error) {
+      return fail('ACTIVITY_UNAVAILABLE', String(error))
     }
+    if (state.live) return fail('SESSION_ACTIVE')
+    if (state.unknown) return fail('ACTIVITY_UNAVAILABLE')
+    if (!defer && state.resident) return fail('SESSION_RESIDENT')
 
     const facts = await inspect(sessionId)
-    const warnings = []
-    let handle
-    let removed = []
-
-    if (facts.logFound) {
-      try {
-        await generationPlan(facts.directory, facts.current)
-        handle = await ctx.sessionPersistence.open(sessionId, 'write')
-      } catch (error) {
-        const name = String(error?.name ?? '')
-        if (name === 'SessionAlreadyOwnedError') {
-          return { ok: false, sessionId, code: 'SESSION_IN_USE' }
-        }
-        if (name === 'SessionPersistenceNotFoundError') {
-          return { ok: false, sessionId, code: 'SESSION_CHANGED', message: 'Refresh before retrying.' }
-        } else {
-          return {
-            ok: false,
-            sessionId,
-            code: 'LOCK_UNAVAILABLE',
-            message: error instanceof Error ? error.message : String(error),
-          }
-        }
+    if (onlyMissing && facts.logFound) return fail('SESSION_CHANGED')
+    if (expected && facts.identity !== expected) return fail('SESSION_CHANGED')
+    if (!archived(sessionId)) return fail('NOT_ARCHIVED')
+    if (state.resident && !facts.logFound) return fail('SESSION_RESIDENT')
+    if (defer) {
+      if (!state.resident || !facts.logFound) return fail('SESSION_CHANGED')
+      if (!pending) return fail('DEFER_UNAVAILABLE')
+      // Flush only the selected idle Session, so the physical identity we save
+      // includes any final buffered events. A later change invalidates consent.
+      const session = ctx.sessions.get(sessionId)
+      if (session) await ctx.sessions.flush(session)
+      const confirmed = await inspect(sessionId)
+      if (!confirmed.logFound || confirmed.directory !== facts.directory ||
+          confirmed.header.createdAt !== facts.header.createdAt) return fail('SESSION_CHANGED')
+      const check = await activity(sessionId)
+      if (check.live || check.unknown) return fail('SESSION_ACTIVE')
+      if (!archived(sessionId)) return fail('NOT_ARCHIVED')
+      await pending.add(sessionId, confirmed.identity)
+      if (!archived(sessionId)) {
+        await pending.cancel(sessionId)
+        return fail('NOT_ARCHIVED')
       }
+      deferredFailures.delete(sessionId)
+      return { ok: true, sessionId, reason: 'deferred', removed }
     }
 
-    try {
-      if (facts.logFound && handle !== undefined) {
-        const locked = await ctx.sessionPersistence.stat(sessionId)
-        if (handle.id !== sessionId || ownedDirectory(sessionId, locked) !== facts.directory) {
-          throw new Error('Session location changed before acquiring the writer lock')
+    const warnings = []
+    let handle
+    if (facts.logFound) {
+      try {
+        handle = await ctx.sessionPersistence.open(sessionId, 'write')
+      } catch (error) {
+        if (error?.name === 'SessionAlreadyOwnedError') {
+          return fail(localState(sessionId).resident ? 'SESSION_RESIDENT' : 'SESSION_IN_USE')
         }
-        const files = await generationPlan(facts.directory, locked.location.path)
-        if (isLive(sessionId) || !(await readArchiveSet()).has(sessionId)) {
-          throw new Error('Session is no longer eligible for deletion')
+        if (error?.name === 'SessionPersistenceNotFoundError') return fail('SESSION_CHANGED')
+        return fail('LOCK_UNAVAILABLE', String(error))
+      }
+
+      try {
+        if (handle?.id !== sessionId || handle.access !== 'write' || typeof handle.close !== 'function' ||
+            handle.header?.id !== sessionId ||
+            handle.header.createdAt !== facts.header.createdAt) return fail('LOCK_UNAVAILABLE')
+        const locked = await inspect(sessionId)
+        // A historical write-open can publish the successor. Deferred requests
+        // always require an exact match, including all generations on disk.
+        if (locked.directory !== facts.directory || locked.header.createdAt !== facts.header.createdAt ||
+            (locked.identity !== facts.identity && (expected || facts.formatStatus !== 'migration-required'))) {
+          return fail('SESSION_CHANGED')
         }
-        for (const file of files) {
+        const check = await activity(sessionId)
+        if (check.live) return fail('SESSION_ACTIVE')
+        if (check.unknown) return fail('ACTIVITY_UNAVAILABLE')
+        if (check.resident) return fail('SESSION_RESIDENT')
+        for (const file of locked.paths) {
           await assertPlainPath(file)
+          if (!archived(sessionId)) return fail('NOT_ARCHIVED')
+          if (localState(sessionId).resident) return fail('SESSION_CHANGED')
+          current.deleting = true
           await fs.unlink(file)
           removed.push(file)
         }
-      }
-    } catch (error) {
-      warnings.push(`log deletion: ${error instanceof Error ? error.message : String(error)}`)
-    } finally {
-      if (handle !== undefined) {
+      } catch (error) {
+        return fail('LOG_DELETE_FAILED', String(error))
+      } finally {
         try {
-          await handle.close()
+          await handle?.close()
         } catch (error) {
-          // A close failure after the files are gone is not a data-loss risk.
-          warnings.push(`lock release: ${error instanceof Error ? error.message : String(error)}`)
+          warnings.push(`lock release: ${String(error)}`)
         }
       }
     }
 
     // Re-verify: the log must really be gone before registry state is touched.
-    let after
     try {
-      after = await ctx.sessionPersistence.stat(sessionId)
+      if ((await inspect(sessionId)).logFound) return fail('LOG_STILL_PRESENT')
     } catch (error) {
-      return {
-        ok: false,
-        sessionId,
-        code: 'VERIFY_FAILED',
-        message: error instanceof Error ? error.message : String(error),
-        removed,
-      }
-    }
-    if (after !== undefined) {
-      return {
-        ok: false,
-        sessionId,
-        code: 'LOG_STILL_PRESENT',
-        message: 'The stored log survived deletion; nothing was changed in the registry.',
-        removed,
-      }
+      return fail('VERIFY_FAILED', String(error))
     }
 
     if (warnings.length) return { ok: false, sessionId, code: 'CLEANUP_INCOMPLETE', warnings, removed }
+    const finalState = await activity(sessionId)
+    if (finalState.live || finalState.resident) return fail('SESSION_CHANGED')
+    if (!archived(sessionId)) return fail('NOT_ARCHIVED')
+    current.deleting = true
     if (facts.directory !== undefined) {
       try {
         await assertPlainPath(facts.directory)
@@ -306,15 +369,11 @@ export function apply(ctx) {
       }
     }
 
-    const table = cacheTable()
-    if (table !== undefined) {
-      try {
-        await table.delete(sessionId)
-      } catch (error) {
-        warnings.push(`projection cache: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    } else {
-      warnings.push('projection cache: storage domain is not open')
+    try {
+      await table.delete(sessionId)
+      if (table.get(sessionId) !== undefined) warnings.push('projection cache: record still present')
+    } catch (error) {
+      warnings.push(`projection cache: ${String(error)}`)
     }
 
     for (const workspace of ctx.workspaceRegistry.list()) {
@@ -327,7 +386,9 @@ export function apply(ctx) {
 
     if (warnings.length) return { ok: false, sessionId, code: 'CLEANUP_INCOMPLETE', warnings, removed }
     try {
+      current.finalizing = true
       await ctx.workspaceRegistry.unarchiveSession(sessionId)
+      if (archiveIds().includes(sessionId)) throw new Error('Archive mark still present')
     } catch (error) {
       return { ok: false, sessionId, code: 'CLEANUP_INCOMPLETE', warnings: [`archive set: ${error.message}`], removed }
     }
@@ -335,12 +396,12 @@ export function apply(ctx) {
     try {
       ctx.emit('api-session/removed', sessionId)
     } catch (error) {
-      warnings.push(`removal notice: ${error instanceof Error ? error.message : String(error)}`)
+      // The deletion committed. Do not offer a destructive retry for a UI notification.
+      warnings.push(`removal notice: ${String(error)}`)
+      ctx.logger.warn(`purge-archived: ${warnings[0]}`)
     }
 
-    if (warnings.length > 0) {
-      return { ok: false, sessionId, code: 'CLEANUP_INCOMPLETE', warnings, removed }
-    }
+    deferredFailures.delete(sessionId)
     return {
       ok: true,
       sessionId,
@@ -372,7 +433,7 @@ export function apply(ctx) {
     return text.length === 0 ? {} : JSON.parse(text)
   }
 
-  function admit(request, response) {
+  function admit(request, response, peer) {
     const send = (status, body) => {
       response.writeHead(status, {
         'content-type': 'application/json; charset=utf-8',
@@ -384,9 +445,8 @@ export function apply(ctx) {
       send(405, { ok: false, code: 'METHOD_NOT_ALLOWED' })
       return undefined
     }
-    const admission = ctx.connection.admit(request)
-    if ('rejection' in admission || admission.peer.principal.kind !== 'owner') {
-      send('rejection' in admission ? admission.rejection : 403, { ok: false, code: 'AUTH_REQUIRED' })
+    if (peer?.principal?.kind !== 'owner' || peer.signal?.aborted) {
+      send(peer ? 403 : 401, { ok: false, code: 'AUTH_REQUIRED' })
       return undefined
     }
     if (!isSameOrigin(request)) {
@@ -394,17 +454,15 @@ export function apply(ctx) {
       return undefined
     }
     const contentType = String(request.headers['content-type'] ?? '')
-    if (!contentType.toLowerCase().startsWith('application/json')) {
+    if (contentType.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
       send(415, { ok: false, code: 'JSON_BODY_REQUIRED' })
       return undefined
     }
     return send
   }
 
-  let queue = Promise.resolve()
-
-  const scanHandler = async (request, response) => {
-    const send = admit(request, response)
+  const scanHandler = async (request, response, peer) => {
+    const send = admit(request, response, peer)
     if (send === undefined) return
     try {
       await readJsonBody(request)
@@ -413,14 +471,15 @@ export function apply(ctx) {
       return
     }
     try {
+      await queue
       send(200, { ok: true, ...(await scanEntries()) })
     } catch (error) {
       send(500, { ok: false, code: 'SCAN_FAILED', message: error instanceof Error ? error.message : String(error) })
     }
   }
 
-  const deleteHandler = async (request, response) => {
-    const send = admit(request, response)
+  const mutationHandler = (cancel) => async (request, response, peer) => {
+    const send = admit(request, response, peer)
     if (send === undefined) return
 
     let body
@@ -448,36 +507,54 @@ export function apply(ctx) {
       send(400, { ok: false, code: 'INVALID_SESSION_ID' })
       return
     }
+    const ids = new Set(requested)
+    const { restartIds = [], missingIds = [] } = body
+    if ([restartIds, missingIds].some(list => !Array.isArray(list) || list.some(id => !ids.has(id)))) {
+      send(400, { ok: false, code: 'INVALID_BODY' })
+      return
+    }
 
     const run = async () => {
       const results = []
-      for (const sessionId of new Set(requested)) {
-        try {
-          const archiveSet = await readArchiveSet()
-          results.push(await purgeOne(sessionId, archiveSet))
-        } catch (error) {
-          results.push({
-            ok: false,
-            sessionId,
-            code: 'CLEANUP_FAILED',
-            message: error instanceof Error ? error.message : String(error),
-          })
+      for (const sessionId of ids) {
+        if (stopping || peer.signal?.aborted || response.destroyed) break
+        if (cancel) {
+          try {
+            if (!pending) throw new Error('DEFER_UNAVAILABLE')
+            await pending.cancel(sessionId)
+            results.push({ ok: true, sessionId, reason: 'cancelled' })
+          } catch {
+            results.push({ ok: false, sessionId, code: 'CANCEL_FAILED' })
+          }
+        } else {
+          results.push(await attempt(sessionId, {
+            defer: restartIds.includes(sessionId), onlyMissing: missingIds.includes(sessionId),
+          }))
         }
       }
-      send(200, { ok: results.every((result) => result.ok), results })
+      send(200, { ok: results.length === ids.size && results.every(result => result.ok), results })
     }
     const operation = queue.then(run)
     queue = operation.catch(() => {})
     await operation
   }
 
-  ctx.effect(
-    () => ctx.webServer.register({ kind: 'exact', path: ROUTE_SCAN, handler: scanHandler }),
-    'purge-archived: scan route',
-  )
-  ctx.effect(
-    () => ctx.webServer.register({ kind: 'exact', path: ROUTE_DELETE, handler: deleteHandler }),
-    'purge-archived: deletion route',
-  )
+  if (pending) {
+    queue = pending.consume(async (id, expected) => {
+      const result = await attempt(id, { expected })
+      if (!result.ok && result.code !== 'NOT_ARCHIVED') {
+        deferredFailures.set(id, result.code)
+        ctx.logger.warn(`purge-archived: restart deletion skipped for ${id} (${result.code})`)
+      }
+    }).catch(error => {
+      ctx.logger.warn(`purge-archived: could not consume restart requests: ${String(error)}`)
+    })
+    await queue
+  }
 
+  for (const [path, handler] of [
+    [ROUTE_SCAN, scanHandler], [ROUTE_DELETE, mutationHandler(false)], [ROUTE_CANCEL, mutationHandler(true)],
+  ]) {
+    ctx.effect(() => ctx.webServer.register({ kind: 'exact', auth: 'required', path, handler }), path)
+  }
 }

@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## 1.2.0
+
+### 中文
+
+- 修复 DSH 0.3.0-rc.1 中空闲会话仍由 Web 控制器持有 Agent 和 JSONL 写入锁，导致归档对话被错误标为“运行中”且删除失败的问题。
+- 用 `workspace/session-activity` 汇总正在运行的 Agent、后台作业、子代理与定时任务。单独报告写锁争用与文件或权限错误。
+- 冷会话仍在写入锁保护下立即删除。空闲但仍加载的会话可选择“下次完整重启时删除”；完整重启后重新核对归档、会话生命周期和全部日志代，活动会话、被修改的日志或不可读取的日志不会删除。
+- 清理面板支持查看与撤销待删除项。取消归档也会撤销请求。请求 7 天后过期，在下次启动时尝试一次，失败需重新确认。
+- 将归档读取改为 0.3.0-rc.1 的 `workspaceRegistry.archivedSessionIds`，扫描时隔离单条记录错误；修正投影缓存状态详情和新 DSH 远程路由 owner 准入。
+- 加强文件代识别、同编码检查、硬链接拒绝以及真实 JSONL 文件指纹复核。
+
+### English
+
+- Fix archived idle conversations being reported as running and undeletable on DSH 0.3.0-rc.1, where the Web controller can retain an idle Agent and its JSONL writer lock.
+- Use `workspace/session-activity` to detect active turns, jobs, subagents, and schedules. Report writer contention and filesystem failures separately from active work.
+- Keep immediate deletion under the persistence writer lock for cold sessions. Offer deletion on the next full Host restart for idle loaded sessions; recheck the archive mark, lifecycle identity, and every log generation before removal. Active, changed, or unreadable sessions are skipped.
+- Show pending requests and let users cancel them in the cleanup panel or by unarchiving. Requests expire after seven days and are attempted once on the next Host start. A failed attempt requires fresh confirmation.
+- Use the 0.3.0-rc.1 archive registry API, isolate per-entry scan failures, correct cache details, and authenticate routes with the current owner Peer.
+- Tighten generation validation, compression consistency, hard-link refusal, and physical JSONL identity checks.
+
 ## 1.1.1
 
 ### 中文

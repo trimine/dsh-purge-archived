@@ -1,7 +1,7 @@
 {
   "name": "dsh-purge-archived",
-  "version": "1.1.1",
-  "description": "Delete archived DeepSeek Harness conversations from local storage: takes the writer lock, removes log files, then clears the archive mark, workspace membership and projection cache.",
+  "version": "1.2.0",
+  "description": "Safely delete archived DeepSeek Harness conversations: remove cold logs now or defer idle loaded sessions to the next Host restart with a verified, cancellable request.",
   "icon": "icon.svg",
   "author": "trimine",
   "contributors": [
@@ -38,8 +38,8 @@
     "test": "node --test --test-isolation=none tests/*.test.mjs"
   },
   "engines": {
-    "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.2"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.3.0-rc.1"
   },
   "exports": {
     ".": "./index.js",
@@ -50,6 +50,7 @@
   },
   "files": [
     "index.js",
+    "pending.js",
     "path-safety.js",
     "client.js",
     "cordis.patch.yml",
@@ -83,7 +84,7 @@
     },
     "compatibility": {
       "dshReleases": {
-        "0.2.1-rc.5": "compatible"
+        "0.3.0-rc.1": "compatible"
       }
     }
   },

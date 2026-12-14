@@ -18,6 +18,7 @@ window.__ModuleLoader__.load({
     const NS = 'dshPurgeArchived'
     const ROUTE_DELETE = '/dsh-purge-archived/delete'
     const ROUTE_SCAN = '/dsh-purge-archived/scan'
+    const ROUTE_CANCEL = '/dsh-purge-archived/cancel'
     const PANEL_ID = 'purge-archived'
 
     const DICT = {
@@ -32,7 +33,7 @@ window.__ModuleLoader__.load({
         selectAll: 'Select all',
         clearSelection: 'Clear',
         deleteSelected: 'Delete selected ({count})',
-        deleteDangling: 'Clean up all {count} invalid entries',
+        deleteDangling: 'Clean up missing logs ({count})',
         empty: 'No archived conversations.',
         emptyDangling: 'Nothing to clean up: every archived conversation still has its log.',
         loading: 'Reading archived conversations…',
@@ -40,26 +41,53 @@ window.__ModuleLoader__.load({
         columnSize: 'On disk',
         columnUpdated: 'Last activity',
         badgeDangling: 'No log',
-        badgeDanglingHint: 'The stored log is already gone; only the archive mark and workspace membership remain.',
+        badgeDanglingHint: 'No log was found. Only the archive, workspace and projection-cache records will be removed.',
         badgeUnarchived: 'Workspace residue',
         untitled: 'Untitled',
         title: 'Delete this conversation permanently?',
         titleMany: 'Delete {count} conversations permanently?',
         body: 'The complete stored log of "{title}" will be removed from disk.',
         bodyMany: 'The complete stored logs of {count} conversations will be removed from disk.',
-        bodyDangling: 'Nothing is left on disk for "{title}"; only its archive mark and workspace membership are removed.',
-        bodyManyDangling: 'Nothing is left on disk for these {count} conversations; only their archive marks and workspace memberships are removed.',
-        hint: 'This cannot be undone, and the conversations cannot be restored or exported afterwards.',
+        bodyDangling: 'No log was found for "{title}". Remove its archive, workspace and projection-cache records?',
+        bodyManyDangling: 'No logs were found for these {count} conversations. Remove their archive, workspace and projection-cache records?',
+        hint: 'Once deleted, a conversation cannot be recovered or exported.',
         cancel: 'Cancel',
+        close: 'Close',
         confirm: 'Delete permanently',
         confirmMany: 'Delete {count}',
         working: 'Deleting…',
         errUnsafeDelete: 'Deletion is unavailable in this DSH build, so nothing was deleted.',
         errNotArchived: 'This conversation is no longer archived, so nothing was deleted.',
         errInvalidId: 'A conversation id was rejected, so nothing was deleted.',
-        errLive: 'That conversation is open right now, so nothing was deleted. Close it, then retry.',
-        errInUse: 'The conversation is held by a running writer, so nothing was deleted. Wait for the running turn to finish or close the conversation, then retry.',
-        errStillPresent: 'The stored log survived deletion, so the archive mark and workspace membership were left unchanged. Retry, or close DSH and remove the log file shown in Details.',
+        errLive: 'DSH still holds this conversation open. Refresh the cleanup page to review deletion on restart.',
+        errActive: 'Work is still active. Wait for it to finish, then refresh.',
+        errSchedule: 'Pause or cancel the scheduled task, then refresh.',
+        errActivity: 'Could not verify whether the conversation is active. Refresh before retrying.',
+        errInUse: 'Another writer holds the log. Close the other DSH instance or wait for the writer to finish, then retry.',
+        errLock: 'Could not open the log for writing. {detail}',
+        errChanged: 'The conversation changed. Refresh and review it before retrying.',
+        errStillPresent: 'Log removal could not be verified. The archive entry was kept. Refresh to check the result.',
+        errDefer: 'Restart deletion is unavailable. Fully quit DSH, then open the cleanup page before opening the conversation.',
+        errCancel: 'Cancellation could not be confirmed. Refresh and check the entry before quitting DSH.',
+        errProblem: 'Cannot verify this entry. {detail}',
+        problem: 'Check failed',
+        resident: 'Idle · loaded',
+        pending: 'Delete on restart',
+        undo: 'Undo',
+        undoLabel: 'Cancel deletion of {title}',
+        restartHint: 'DSH keeps idle conversations open. You can mark them for deletion on the next full restart and undo the request here before quitting.',
+        restartPlan: 'Delete now: {now}. Delete on next DSH startup: {later}. You can undo pending deletions on the cleanup page before quitting. Changed logs are skipped. Requests expire in 7 days.',
+        restartConfirm: 'Delete on restart',
+        mixedConfirm: 'Delete {now} now, {later} on restart',
+        resultCounts: 'Deleted: {now}. Pending restart: {later}. Unconfirmed or failed: {failed}.',
+        resultUndo: 'Only pending requests can be undone. Open Clean up archived chats before quitting DSH to cancel them.',
+        resultRefresh: 'Some displays may be out of date. Refresh the page.',
+        restartFailed: 'Restart deletion did not finish. {detail}',
+        pendingHint: 'Fully quit and reopen DSH within 7 days. Pending items can be cancelled here or by restoring the conversation.',
+        pendingNotice: 'Pending deletion. You can undo it on the cleanup page before restarting DSH.',
+        cacheYes: 'Present',
+        unknown: 'Unknown',
+        turn: 'Running', job: 'Background job', subagent: 'Active subagent', schedule: 'Active schedule',
         errIncomplete: 'The log was removed, but some cleanup steps failed: {detail}',
         errNetwork: 'The Host did not answer. The result is unknown; refresh before retrying.',
         batchLimit: 'Up to 500 inactive entries per batch. Repeat cleanup for remaining entries.',
@@ -97,7 +125,7 @@ window.__ModuleLoader__.load({
         selectAll: '全选',
         clearSelection: '取消选择',
         deleteSelected: '删除所选（{count}）',
-        deleteDangling: '清理全部 {count} 个无效条目',
+        deleteDangling: '清理无日志条目（{count}）',
         empty: '没有已归档的对话。',
         emptyDangling: '没有需要清理的条目：每个归档对话的日志都还在。',
         loading: '正在读取已归档对话…',
@@ -105,26 +133,53 @@ window.__ModuleLoader__.load({
         columnSize: '占用',
         columnUpdated: '最近活动',
         badgeDangling: '日志已丢失',
-        badgeDanglingHint: '磁盘上的日志已被删除，只剩归档标记和工作区成员记录。',
+        badgeDanglingHint: '未找到日志，只清理归档标记、工作区成员记录与投影缓存。',
         badgeUnarchived: '工作区残留',
         untitled: '未命名',
         title: '永久删除这个对话？',
         titleMany: '永久删除 {count} 个对话？',
         body: '“{title}”的完整日志将从磁盘删除。',
         bodyMany: '这 {count} 个对话的完整日志将从磁盘删除。',
-        bodyDangling: '“{title}”在磁盘上已无内容，只移除它的归档标记与工作区成员记录。',
-        bodyManyDangling: '这些对话在磁盘上已无内容，只移除它们的归档标记与工作区成员记录。',
-        hint: '此操作无法撤销，删除后无法恢复或导出这些对话。',
+        bodyDangling: '未找到“{title}”的日志，是否清理归档标记、工作区成员记录与投影缓存？',
+        bodyManyDangling: '未找到这 {count} 个对话的日志，是否清理归档标记、工作区成员记录与投影缓存？',
+        hint: '对话一旦删除，就无法恢复或导出。',
         cancel: '取消',
+        close: '关闭',
         confirm: '永久删除',
         confirmMany: '删除 {count} 个',
         working: '正在删除…',
         errUnsafeDelete: '当前 DSH 版本不支持删除，未删除任何数据。',
         errNotArchived: '该对话已不在归档中，未删除任何内容。',
         errInvalidId: '对话 id 未通过校验，未删除任何内容。',
-        errLive: '该对话正在打开中，未删除任何内容。请先关闭该对话再重试。',
-        errInUse: '该对话正被运行中的写入者占用，未删除任何内容。请等待本轮运行结束或关闭该对话后再重试。',
-        errStillPresent: '日志文件未能删除，因此归档标记与工作区成员记录保持不变。可重试；若仍失败，请按详情中的路径手动确认。',
+        errLive: 'DSH 仍加载着该对话，请刷新清理面板后选择重启时删除。',
+        errActive: '该对话仍有活动任务，请等待任务结束后刷新。',
+        errSchedule: '请先暂停或取消关联的定时任务，再刷新列表。',
+        errActivity: '无法确认对话是否仍有活动，请刷新后重试。',
+        errInUse: '其他写入者占用了日志，请关闭其他 DSH 实例或等待写入结束后重试。',
+        errLock: '无法取得日志写入锁。{detail}',
+        errChanged: '对话状态已变化，请刷新后重新确认。',
+        errStillPresent: '无法确认日志已删除，已保留归档记录。请刷新查看结果。',
+        errDefer: '当前无法保存重启删除请求。请完全退出并重新启动 DSH，直接进入清理面板，先不要打开该对话。',
+        errCancel: '未能确认撤销成功，请在退出 DSH 前刷新查看该条目的状态。',
+        errProblem: '无法核实该条目。{detail}',
+        problem: '检查失败',
+        resident: '空闲 · 已加载',
+        pending: '待重启删除',
+        undo: '撤销',
+        undoLabel: '撤销删除“{title}”',
+        restartHint: 'DSH 仍加载着部分空闲对话。可选择在下次完整重启时删除，退出前可在这里撤销。',
+        restartPlan: '立即删除 {now} 个，下次启动 DSH 时删除 {later} 个。退出前可在清理面板撤销待删除项。日志有变化会跳过，请求 7 天后过期。',
+        restartConfirm: '下次启动时删除',
+        mixedConfirm: '立即删除 {now} 个，重启时删除 {later} 个',
+        resultCounts: '已删除 {now} 个，待重启删除 {later} 个，失败或未确认 {failed} 个。',
+        resultUndo: '只有待重启删除的请求可以撤销。请在退出 DSH 前到「清理已归档对话」中操作。',
+        resultRefresh: '部分界面可能还未更新，请刷新页面。',
+        restartFailed: '上次启动时未完成删除。{detail}',
+        pendingHint: '请在 7 天内完全退出并重新打开 DSH。重启前可点击「撤销」或取消归档来保留对话。',
+        pendingNotice: '已设为待重启删除。重启 DSH 前可在清理面板撤销。',
+        cacheYes: '有缓存',
+        unknown: '未知',
+        turn: '运行中', job: '有后台任务', subagent: '子代理运行中', schedule: '有定时任务',
         errIncomplete: '日志已删除，但部分清理步骤失败：{detail}',
         errNetwork: 'Host 未响应，结果未知。请刷新确认后再重试。',
         batchLimit: '每批最多处理 500 个未运行条目，剩余条目需再次清理。',
@@ -165,20 +220,22 @@ window.__ModuleLoader__.load({
 .dsh-pa-menu-item:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
 .dsh-pa-backdrop {
   position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
-  background: rgba(0, 0, 0, 0.45); pointer-events: auto;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent); pointer-events: auto;
 }
 .dsh-pa-dialog {
   box-sizing: border-box; width: min(460px, calc(100vw - 48px)); padding: 20px;
   border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px;
   background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 18px 48px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent);
+  max-height: calc(100dvh - 32px); overflow: auto; overflow-wrap: anywhere;
   font-size: 13px; line-height: 20px;
 }
 .dsh-pa-title { margin: 0 0 10px; font-size: 15px; font-weight: 600; line-height: 22px; }
 .dsh-pa-body { margin: 0 0 8px; }
 .dsh-pa-hint { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.dsh-pa-error { margin: 12px 0 0; color: var(--dsw-alias-state-error-primary); }
-.dsh-pa-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.dsh-pa-error { margin: 8px 0; overflow-wrap: anywhere; color: var(--dsw-alias-state-error-primary); }
+.dsh-pa-notice { margin: 8px 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
+.dsh-pa-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .dsh-pa-btn { font: inherit; font-size: 13px; }
 .dsh-pa-page { height: 100%; overflow: auto; box-sizing: border-box; padding: 28px 24px 40px; }
 .dsh-pa-page-inner { max-width: 900px; margin: 0 auto; }
@@ -255,6 +312,14 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; cursor: pointer;
 }
 .dsh-pa-copy:hover { background: var(--dsw-alias-bg-layer-2); }
+.dsh-pa-undo { margin-inline-start: 6px; font: inherit; border: 0; background: transparent; color: var(--dsw-alias-brand-primary); cursor: pointer; }
+@media (max-width: 640px) {
+  .dsh-pa-page { padding: 16px 10px; }
+  .dsh-pa-row { grid-template-columns: 18px minmax(0, 1fr) auto 24px; gap: 6px; padding: 10px 8px; }
+  .dsh-pa-row-meta:nth-child(4) { grid-row: 2; grid-column: 2 / -1; white-space: normal; }
+  .dsh-pa-details { padding: 2px 10px 12px; }
+  .dsh-pa-detail { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
 `
 
     const MAX_BATCH = 500
@@ -358,22 +423,20 @@ window.__ModuleLoader__.load({
       if (code === 'UNSUPPORTED_SAFE_DELETE') return translate(t, 'errUnsafeDelete')
       if (code === 'NOT_ARCHIVED') return translate(t, 'errNotArchived')
       if (code === 'INVALID_SESSION_ID') return translate(t, 'errInvalidId')
-      if (code === 'SESSION_LIVE' || code === 'SESSION_IN_USE' || code === 'LOCK_UNAVAILABLE') {
-        return translate(t, code === 'SESSION_LIVE' ? 'errLive' : 'errInUse')
-      }
+      if (code === 'SESSION_LIVE' || code === 'SESSION_RESIDENT') return translate(t, 'errLive')
+      if (code === 'SESSION_ACTIVE') return translate(t, 'errActive')
+      if (code === 'ACTIVITY_UNAVAILABLE') return translate(t, 'errActivity')
+      if (code === 'SESSION_IN_USE') return translate(t, 'errInUse')
+      if (code === 'SESSION_CHANGED') return translate(t, 'errChanged')
+      if (code === 'DEFER_UNAVAILABLE') return translate(t, 'errDefer')
+      if (code === 'ALREADY_PENDING') return translate(t, 'pendingNotice')
+      if (code === 'LOCK_UNAVAILABLE') return translate(t, 'errLock', { detail: result.message ?? '' })
       if (code === 'LOG_STILL_PRESENT' || code === 'VERIFY_FAILED') return translate(t, 'errStillPresent')
       if (code === 'CLEANUP_INCOMPLETE') {
         const detail = Array.isArray(result?.warnings) ? result.warnings.join('; ') : String(result?.message ?? '')
         return translate(t, 'errIncomplete', { detail: detail || code })
       }
-      if (code === 'LOG_DELETE_FAILED') {
-        const detail = String(result?.message ?? '')
-        if (/EBUSY|EPERM|EACCES|resource busy|being used by another process/i.test(detail)) {
-          return translate(t, 'errInUse')
-        }
-        return translate(t, 'errGeneric', { detail: detail || code })
-      }
-      return translate(t, 'errGeneric', { detail: code ?? 'unknown' })
+      return translate(t, 'errGeneric', { detail: result?.message || code || 'unknown' })
     }
 
     const activeRequests = new Set()
@@ -414,11 +477,16 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function requestPurge(sessionIds, signal) {
+    function requestPurge(sessionIds, signal, rows = []) {
       if (!sessionIds.length || sessionIds.length > MAX_BATCH) {
         return Promise.resolve({ ok: false, code: 'INVALID_BATCH' })
       }
-      return postJson(ROUTE_DELETE, { sessionIds }, signal)
+      const selected = rows.filter(row => sessionIds.includes(row.sessionId))
+      const restartIds = selected.filter(row => row.resident).map(row => row.sessionId)
+      const missingIds = selected.filter(row => row.logFound === false).map(row => row.sessionId)
+      return postJson(ROUTE_DELETE, {
+        sessionIds, ...(restartIds.length && { restartIds }), ...(missingIds.length && { missingIds }),
+      }, signal)
     }
 
     async function requestScan(signal) {
@@ -433,6 +501,37 @@ window.__ModuleLoader__.load({
     function retryIds(ids, outcome) {
       if (!Array.isArray(outcome.results)) return ids
       return ids.filter((id) => !outcome.results.some((result) => result?.sessionId === id && result.ok === true))
+    }
+
+    function selectableRow(row, data) {
+      return row.archived === true && row.live === false && typeof row.logFound === 'boolean' &&
+        !row.problem && !row.pending && (!row.resident || data?.deferAvailable === true)
+    }
+
+    function stateLabel(row) {
+      if (row.problem) return copy('problem')
+      if (row.pending) return copy('pending')
+      if (row.live) return row.activity?.map(kind => copy(kind)).join(' · ') || copy('live')
+      return row.resident ? copy('resident') : copy('inactive')
+    }
+
+    async function prepareMenu(id, title) {
+      const request = { ids: [id], title, preparing: true }
+      setPending(request)
+      if (store.pending !== request) return
+      const data = await requestScan()
+      if (store.pending !== request) return
+      const row = Array.isArray(data.entries) && data.entries.find(entry => entry?.sessionId === id)
+      let blocked
+      if (!data.ok) blocked = copy('errScan', { detail: data.code ?? 'unknown' })
+      else if (!data.deletionAvailable) blocked = copy('errUnsafeDelete')
+      else if (!row || !row.archived) blocked = copy('errNotArchived')
+      else if (row.pending) blocked = copy('pendingNotice')
+      else if (row.problem) blocked = copy('errProblem', { detail: row.problem })
+      else if (row.live) blocked = `${stateLabel(row)} · ${copy(row.activity?.includes('schedule') ? 'errSchedule' : 'errActive')}`
+      else if (!selectableRow(row, data)) blocked = copy('errDefer')
+      store.pending = { ...request, preparing: false, blocked, rows: row ? [row] : [] }
+      emit()
     }
 
     /** Clipboard write with a silent failure: the paths stay selectable anyway. */
@@ -502,7 +601,7 @@ window.__ModuleLoader__.load({
             className: 'dsh-pa-menu-item',
             onClick: () => {
               if (typeof closeMenu === 'function') closeMenu(false)
-              setPending({ ids: [sessionId], title: displayTitle ?? '', dangling: false })
+              void prepareMenu(sessionId, displayTitle ?? '')
             },
           },
           translate(t, 'menuItem'),
@@ -519,13 +618,13 @@ window.__ModuleLoader__.load({
       const cancelRef = React.useRef(null)
       const dialogRef = React.useRef(null)
       const controllerRef = React.useRef(null)
-      const [remaining, setRemaining] = React.useState(null)
+      const [progress, setProgress] = React.useState(null)
       useLocale()
 
       React.useEffect(() => {
         if (request === null) return undefined
         setError(null)
-        setRemaining(null)
+        setProgress(null)
         setBusy(false)
         const focusTimer = setTimeout(() => cancelRef.current?.focus(), 0)
         const onKeyDown = (event) => {
@@ -559,22 +658,27 @@ window.__ModuleLoader__.load({
           store.busy = false
           window.removeEventListener('keydown', onKeyDown, true)
           window.removeEventListener('focusin', onFocus, true)
-          if (request.returnFocus?.isConnected) request.returnFocus.focus()
+          if ((!store.pending || store.pending === request) && request.returnFocus?.isConnected) request.returnFocus.focus()
         }
       }, [request])
 
       if (request === null) return null
 
-      const ids = remaining ?? request.ids
+      const previous = progress?.request === request ? progress : null
+      const ids = previous?.retry ?? request.ids
       const count = ids.length
       const many = count > 1
+      const rows = (request.rows ?? []).filter(row => ids.includes(row.sessionId))
+      const later = rows.filter(row => row.resident).length
+      const singleTitle = rows[0]?.title || request.title || ids[0] || translate(t, 'untitled')
+      const blocked = request.preparing || request.blocked
       const close = () => {
         if (store.busy) return
         setPending(null)
       }
 
       const confirm = async () => {
-        if (store.busy) return
+        if (store.busy || blocked || store.pending !== request) return
         store.busy = true
         setBusy(true)
         setError(null)
@@ -588,14 +692,24 @@ window.__ModuleLoader__.load({
           ? { ok: false, code: 'UNSUPPORTED_SAFE_DELETE' }
           : capability && capability.ok !== true
             ? capability
-            : await requestPurge(ids, controller.signal)
+            : await requestPurge(ids, controller.signal, rows)
         if (controller.signal.aborted || store.pending !== request) return
         store.busy = false
         const retry = retryIds(ids, outcome)
-        setRemaining(retry)
+        const successes = Array.isArray(outcome.results)
+          ? outcome.results.filter(row => row?.ok === true && ids.includes(row.sessionId)) : []
+        const deferred = (previous?.deferred ?? 0) + successes.filter(row => row.reason === 'deferred').length
+        const refresh = previous?.refresh || successes.some(row => row.warnings?.length)
+        const summary = [
+          translate(t, 'resultCounts', { now: request.ids.length - retry.length - deferred, later: deferred, failed: retry.length }),
+          deferred ? translate(t, 'resultUndo') : '', refresh ? translate(t, 'resultRefresh') : '',
+        ].filter(Boolean).join(' ')
+        setProgress({ request, retry, deferred, refresh, summary })
         if (retry.length === 0) {
           setBusy(false)
-          setPending(null)
+          if (deferred || refresh) {
+            store.pending = { ...request, blocked: summary }
+          } else setPending(null)
           bumpVersion()
           return
         }
@@ -616,18 +730,20 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const title = many
+      const title = blocked ? translate(t, 'panelLabel') : many
         ? translate(t, 'titleMany', { count })
         : translate(t, 'title')
       let body
-      if (request.dangling === true) {
+      if (request.preparing) body = translate(t, 'loading')
+      else if (request.blocked) body = request.blocked
+      else if (rows.length && rows.every(row => row.logFound === false)) {
         body = many
           ? translate(t, 'bodyManyDangling', { count })
-          : translate(t, 'bodyDangling', { title: request.title || translate(t, 'untitled') })
+          : translate(t, 'bodyDangling', { title: singleTitle })
       } else {
         body = many
           ? translate(t, 'bodyMany', { count })
-          : translate(t, 'body', { title: request.title || translate(t, 'untitled') })
+          : translate(t, 'body', { title: singleTitle })
       }
 
       // Inline styles on the buttons: a host button rule must never be able to
@@ -647,9 +763,9 @@ window.__ModuleLoader__.load({
         padding: '0 14px',
         borderRadius: 8,
         cursor: busy ? 'default' : 'pointer',
-        border: '1px solid var(--dsw-alias-state-error-primary, #d93a3a)',
-        background: 'var(--dsw-alias-state-error-primary, #d93a3a)',
-        color: '#ffffff',
+        border: '1px solid var(--dsw-alias-state-error-primary)',
+        background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent)',
+        color: 'var(--dsw-alias-state-error-primary)',
         fontWeight: 600,
         opacity: busy ? 0.55 : 1,
       }
@@ -663,6 +779,7 @@ window.__ModuleLoader__.load({
           {
             key: 'backdrop',
             className: 'dsh-pa-backdrop',
+            'data-window-drag-exclude': '',
             onMouseDown: (event) => {
               if (event.target === event.currentTarget) close()
             },
@@ -679,8 +796,12 @@ window.__ModuleLoader__.load({
               'aria-labelledby': 'dsh-pa-dialog-title',
             },
             h('h2', { className: 'dsh-pa-title', id: 'dsh-pa-dialog-title' }, title),
-            h('p', { className: 'dsh-pa-body' }, body),
-            h('p', { className: 'dsh-pa-hint' }, translate(t, 'hint')),
+            h('p', { className: 'dsh-pa-body', 'aria-live': 'polite' }, body),
+            !blocked && later > 0 ? h('p', { className: 'dsh-pa-notice' },
+              translate(t, 'restartPlan', { now: count - later, later })) : null,
+            blocked ? null : h('p', { className: 'dsh-pa-hint' }, translate(t, 'hint')),
+            !blocked && previous ? h('p', { className: 'dsh-pa-notice', role: 'status' }, previous.summary) : null,
+            busy || request.preparing ? h('progress', { 'aria-label': translate(t, busy ? 'working' : 'loading') }) : null,
             error === null ? null : h('p', { className: 'dsh-pa-error', role: 'alert' }, error),
             h(
               'div',
@@ -695,9 +816,9 @@ window.__ModuleLoader__.load({
                   disabled: busy,
                   onClick: close,
                 },
-                translate(t, 'cancel'),
+                request.blocked ? translate(t, 'close') : translate(t, 'cancel'),
               ),
-              h(
+              blocked ? null : h(
                 'button',
                 {
                   type: 'button',
@@ -708,6 +829,7 @@ window.__ModuleLoader__.load({
                 },
                 busy
                   ? translate(t, 'working')
+                  : later > 0 ? translate(t, later === count ? 'restartConfirm' : 'mixedConfirm', { now: count - later, later })
                   : many
                     ? translate(t, 'confirmMany', { count })
                     : translate(t, 'confirm'),
@@ -753,6 +875,8 @@ window.__ModuleLoader__.load({
       const [selected, setSelected] = React.useState(() => new Set())
       const [expanded, setExpanded] = React.useState(() => new Set())
       const [reloadToken, setReloadToken] = React.useState(0)
+      const [undoing, setUndoing] = React.useState(false)
+      const [undoError, setUndoError] = React.useState(false)
 
       React.useEffect(() => {
         let cancelled = false
@@ -772,8 +896,8 @@ window.__ModuleLoader__.load({
           }
           const entries = payload.entries.filter((entry) => entry && typeof entry.sessionId === 'string')
           setData({ ...payload, entries })
-          const live = new Set(entries.filter((entry) => entry.live !== true).map((entry) => entry.sessionId))
-          setSelected((previous) => new Set([...previous].filter((id) => live.has(id))))
+          const available = new Set(entries.filter(entry => selectableRow(entry, payload)).map(entry => entry.sessionId))
+          setSelected(previous => new Set([...previous].filter(id => available.has(id))))
         })
         return () => {
           cancelled = true
@@ -782,11 +906,20 @@ window.__ModuleLoader__.load({
       }, [version, reloadToken])
 
       const entries = data?.entries ?? []
-      const eligible = entries.filter((entry) => entry.live !== true)
-      const dangling = eligible.filter((entry) => entry.logFound !== true).slice(0, MAX_BATCH)
+      const eligible = entries.filter(entry => selectableRow(entry, data))
+      const dangling = eligible.filter(entry => entry.logFound === false).slice(0, MAX_BATCH)
       const selectable = eligible.slice(0, MAX_BATCH)
       const allSelected = selectable.length > 0 && selectable.every((entry) => selected.has(entry.sessionId))
-      const locked = loading || error !== null || pending !== null || data?.deletionAvailable === false
+      const locked = loading || undoing || error !== null || pending !== null || data?.deletionAvailable !== true
+
+      const undo = async (id) => {
+        if (undoing) return
+        setUndoing(true)
+        const outcome = await postJson(ROUTE_CANCEL, { sessionId: id })
+        setUndoError(outcome.ok !== true)
+        setUndoing(false)
+        setReloadToken(value => value + 1)
+      }
 
       const toggle = (sessionId) => {
         if (locked || !eligible.some((entry) => entry.sessionId === sessionId)) return
@@ -798,16 +931,11 @@ window.__ModuleLoader__.load({
         })
       }
 
-      const openDialog = (ids, extra) => {
+      const openDialog = (ids) => {
         if (locked) return
         ids = [...new Set(ids)].filter((id) => eligible.some((entry) => entry.sessionId === id)).slice(0, MAX_BATCH)
         if (ids.length === 0) return
-        const allDangling = ids.every((id) => dangling.some((entry) => entry.sessionId === id))
-        setPending({
-          ids,
-          title: extra?.title ?? '',
-          dangling: extra?.dangling === true || allDangling,
-        })
+        setPending({ ids, rows: eligible.filter(row => ids.includes(row.sessionId)) })
       }
 
       const toolbar = h(
@@ -827,7 +955,7 @@ window.__ModuleLoader__.load({
               background: 'transparent',
               color: 'var(--dsw-alias-label-primary)',
             },
-            onClick: () => setReloadToken((value) => value + 1),
+            onClick: () => { setUndoError(false); setReloadToken(value => value + 1) },
             disabled: loading,
           },
           copy('refresh'),
@@ -893,18 +1021,14 @@ window.__ModuleLoader__.load({
               padding: '0 12px',
               borderRadius: 8,
               cursor: dangling.length === 0 ? 'default' : 'pointer',
-              border: '1px solid transparent',
-              background: 'var(--dsw-alias-state-warn-primary, #c77b18)',
-              color: '#ffffff',
+              border: '1px solid var(--dsw-alias-state-warn-primary)',
+              background: 'transparent',
+              color: 'var(--dsw-alias-state-warn-primary)',
               fontWeight: 600,
               opacity: dangling.length === 0 ? 0.5 : 1,
             },
             disabled: locked || dangling.length === 0,
-            onClick: () =>
-              openDialog(
-                dangling.map((entry) => entry.sessionId),
-                { dangling: true },
-              ),
+            onClick: () => openDialog(dangling.map(entry => entry.sessionId)),
           },
           copy('deleteDangling', { count: dangling.length }),
         ),
@@ -941,7 +1065,7 @@ window.__ModuleLoader__.load({
               ? entry.workspaceTitles.join(' / ')
               : copy('none'),
         })
-        items.push({ label: copy('dState'), value: entry.live === true ? copy('live') : copy('inactive') })
+        items.push({ label: copy('dState'), value: entry.problem || stateLabel(entry) })
         items.push({
           label: copy('dLogDir'),
           value:
@@ -960,10 +1084,7 @@ window.__ModuleLoader__.load({
         })
         items.push({
           label: copy('dCache'),
-          value:
-            typeof entry.cachePath === 'string'
-              ? pathValue(entry.cachePath, 'cache')
-              : copy('none'),
+          value: entry.cacheFound === undefined ? copy('unknown') : copy(entry.cacheFound ? 'cacheYes' : 'none'),
         })
         const header = entry.header
         if (header !== undefined && header !== null) {
@@ -994,6 +1115,8 @@ window.__ModuleLoader__.load({
       let body
       if (loading && data === null) {
         body = h('div', { className: 'dsh-pa-empty' }, copy('loading'))
+      } else if (error && !data) {
+        body = null
       } else if (entries.length === 0) {
         body = h('div', { className: 'dsh-pa-empty' }, copy('empty'))
       } else {
@@ -1002,6 +1125,7 @@ window.__ModuleLoader__.load({
           { className: 'dsh-pa-list' },
           entries.map((entry) => {
             const open = expanded.has(entry.sessionId)
+            const allowed = selectableRow(entry, data)
             return h(
               'li',
               { className: 'dsh-pa-item', key: entry.sessionId },
@@ -1011,8 +1135,8 @@ window.__ModuleLoader__.load({
                 h('input', {
                   type: 'checkbox',
                   className: 'dsh-pa-check',
-                  checked: entry.live !== true && selected.has(entry.sessionId),
-                  disabled: locked || entry.live === true || (!selected.has(entry.sessionId) && selected.size >= MAX_BATCH),
+                  checked: allowed && selected.has(entry.sessionId),
+                  disabled: locked || !allowed || (!selected.has(entry.sessionId) && selected.size >= MAX_BATCH),
                   onChange: () => toggle(entry.sessionId),
                   'aria-label': entry.title || entry.sessionId,
                 }),
@@ -1029,7 +1153,7 @@ window.__ModuleLoader__.load({
                 h(
                   'span',
                   { className: 'dsh-pa-row-meta' },
-                  entry.logFound === true
+                  entry.logFound !== false
                     ? formatBytes(entry.sizeBytes)
                     : h(
                         'span',
@@ -1040,13 +1164,14 @@ window.__ModuleLoader__.load({
                 h(
                   'span',
                   { className: 'dsh-pa-row-meta' },
-                  entry.live === true
-                    ? h('span', { className: 'dsh-pa-badge dsh-pa-badge-info' }, copy('live'))
-                    : entry.logFound === true
-                      ? formatTime(entry.updatedAt)
-                      : entry.archived !== true
-                        ? h('span', { className: 'dsh-pa-badge dsh-pa-badge-info' }, copy('badgeUnarchived'))
-                        : '—',
+                  entry.live || entry.pending || entry.resident || entry.problem
+                    ? h('span', { className: 'dsh-pa-badge dsh-pa-badge-info' }, stateLabel(entry))
+                    : formatTime(entry.updatedAt),
+                  entry.pending ? h('button', {
+                    type: 'button', className: 'dsh-pa-undo', disabled: loading || undoing,
+                    'aria-label': copy('undoLabel', { title: entry.title || entry.sessionId }),
+                    onClick: () => undo(entry.sessionId),
+                  }, copy('undo')) : null,
                 ),
                 h(
                   'button',
@@ -1076,6 +1201,8 @@ window.__ModuleLoader__.load({
                   ),
                 ),
               ),
+              entry.deferredFailure ? h('div', { className: 'dsh-pa-details dsh-pa-error' },
+                copy('restartFailed', { detail: describeFailure({ code: entry.deferredFailure }) })) : null,
               open ? detailsOf(entry) : null,
             )
           }),
@@ -1095,6 +1222,11 @@ window.__ModuleLoader__.load({
             h('h1', { className: 'dsh-pa-page-title' }, copy('pageTitle')),
             h('p', { className: 'dsh-pa-page-intro' }, copy('pageIntro')),
             h('p', { className: 'dsh-pa-page-intro' }, copy('batchLimit')),
+            entries.some(row => row.pending) ? h('p', { role: 'status', className: 'dsh-pa-notice' }, copy('pendingHint')) : null,
+            entries.some(row => row.resident && !row.live && !row.pending) ? h('p', { className: 'dsh-pa-notice' },
+              copy(data.deferAvailable ? 'restartHint' : 'errDefer')) : null,
+            undoError ? h('p', { role: 'alert', className: 'dsh-pa-error' }, copy('errCancel')) : null,
+            loading ? h('progress', { 'aria-label': copy('loading') }) : null,
             data?.deletionAvailable === false
               ? h('p', { className: 'dsh-pa-error', role: 'status' }, copy('errUnsafeDelete'))
               : null,
@@ -1121,7 +1253,7 @@ window.__ModuleLoader__.load({
           'purge-archived: dictionaries',
         )
 
-        // Order 500 places the row after the shipped Copy Session ID (450).
+        // DSH renders external rows together before its built-in Archive action.
         ctx.slots.inject('sidebar.workspaces.session.menu.item', () =>
           ctx.slots.register(
             {

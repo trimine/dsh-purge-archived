@@ -33,10 +33,14 @@ async function fixture(t, options = {}) {
   const cache = new Map(options.cached === false ? [] : [[ID, { rows: {} }]])
   const calls = { open: 0, close: 0, detach: [], emit: [], unarchive: 0 }
   const routes = new Map()
+  const listeners = new Map()
+  const cleanups = []
+  const records = new Map()
   let logExistsAtClose = null
   let closeCount = 0
 
   const stat = async (id) => {
+    if (options.statError === id) throw new Error('read failed')
     if (id !== ID) return undefined
     try {
       await fs.stat(log)
@@ -45,6 +49,7 @@ async function fixture(t, options = {}) {
     }
     return {
       header: { id, version: 4, createdAt: 1, isSeeded: false },
+      formatStatus: 'current',
       revision: 'r1',
       sizeBytes: 11,
       location: { kind: options.kind ?? 'jsonl', path: options.location?.(log) ?? log },
@@ -52,32 +57,43 @@ async function fixture(t, options = {}) {
   }
 
   const ctx = {
-    connection: {
-      admit: () =>
-        options.auth === false
-          ? { rejection: 401 }
-          : { peer: { principal: { kind: 'owner' } } },
+    logger: { warn() {} },
+    effect: (fn) => cleanups.push(fn()),
+    on: (name, listener) => listeners.set(name, listener),
+    waterfall: async (name, { sessionId }, next) => {
+      assert.equal(name, 'workspace/session-activity')
+      if (options.activityError) throw new Error('unavailable')
+      return options.activity?.(sessionId) ?? next()
     },
-    effect: (fn) => fn(),
-    emit: (name, id) => calls.emit.push([name, id]),
+    emit: (name, id) => {
+      calls.emit.push([name, id])
+      if (options.notifyError) throw new AggregateError([new Error('listener failed')])
+    },
+    storage: {
+      backend: { get: () => ({ kv: { open: async () => ({
+        loadAll: async () => ({ tables: { requests: Object.fromEntries(records) } }),
+        putRecord: async (_, id, value) => records.set(id, value),
+        deleteRecord: async (_, id) => records.delete(id),
+        close: async () => {},
+      }) } }) },
+    },
     webServer: {
       register: (route) => {
+        assert.equal(route.auth, 'required')
         routes.set(route.path, route.handler)
-        return () => {}
-      },
-    },
-    workspaceController: {
-      async *follow() {
-        if (options.archiveFailure) throw new Error('offline')
-        yield { type: 'baseline', value: { archivedSessionIds: [...archived] } }
+        return () => routes.delete(route.path)
       },
     },
     workspaceRegistry: {
+      get archivedSessionIds() {
+        if (options.archiveFailure) throw new Error('offline')
+        return [...archived]
+      },
       list: () => [
         {
           id: 'ws-1',
           title: 'workspace',
-          sessionIds: [],
+          sessionIds: options.members ?? [],
           detachSession: async (id) => {
             if (options.fail === 'workspace') throw new Error('workspace unavailable')
             calls.detach.push(id)
@@ -86,15 +102,22 @@ async function fixture(t, options = {}) {
       ],
       unarchiveSession: async (id) => {
         calls.unarchive += 1
+        await listeners.get('workspace/session-unarchiving')({ sessionId: id })
         archived.delete(id)
       },
     },
-    agents: { get: () => (options.live ? { id: ID } : undefined) },
-    sessions: { get: () => undefined },
+    agents: { get: id => id === ID && options.status ? { id, status: options.status } : undefined },
+    sessions: {
+      get: id => id === ID && options.attached ? { id } : undefined,
+      flush: async () => true,
+    },
     sessionPersistence: {
       stat,
+      hasStoredJsonl: async () => options.unreadable ?? false,
       open: async (id, access) => {
         calls.open += 1
+        await options.onOpen?.(ctx)
+        if (options.lockError) throw new Error('invalid log')
         if (options.owned) {
           const error = new Error('already owned')
           error.name = 'SessionAlreadyOwnedError'
@@ -103,6 +126,8 @@ async function fixture(t, options = {}) {
         assert.equal(access, 'write')
         return {
           id,
+          header: { id, createdAt: 1 },
+          access: options.access ?? access,
           close: async () => {
             calls.close += 1
             closeCount += 1
@@ -129,15 +154,28 @@ async function fixture(t, options = {}) {
             }
           : undefined,
     },
-    sessionQuery: { readTitleSnapshots: async () => [] },
+    sessionProjections: { getProjectionsFromCache: () => options.projection },
+    sessionQuery: { readTitleSnapshots: async ids => ids.map(id => ({
+      status: 'fulfilled', value: { session: { id }, title: { title: 'fallback' } },
+    })) },
   }
 
-  apply(ctx)
+  async function dispose() {
+    while (cleanups.length) await cleanups.pop()()
+    listeners.clear()
+  }
+  async function reload(restart = false) {
+    await dispose()
+    if (restart) for (const record of records.values()) record.host = '1:0'
+    await apply(ctx)
+  }
+  await reload()
+  t.after(dispose)
 
   async function request(route = 'delete', body = { sessionIds: [ID] }) {
     const req = Readable.from([Buffer.from(JSON.stringify(body))])
     req.method = 'POST'
-    req.headers = { host: 'localhost', 'content-type': 'application/json' }
+    req.headers = { host: 'localhost', 'content-type': 'application/json', ...options.headers }
     let status
     let payload
     await routes.get('/dsh-purge-archived/' + route)(req, {
@@ -147,7 +185,7 @@ async function fixture(t, options = {}) {
       end: (text) => {
         payload = JSON.parse(text)
       },
-    })
+    }, options.auth === false ? undefined : { principal: { kind: options.role ?? 'owner' } })
     return { status, ...payload }
   }
 
@@ -159,6 +197,7 @@ async function fixture(t, options = {}) {
     archived,
     cache,
     calls,
+    ctx, records, reload,
     get closeCount() {
       return closeCount
     },
@@ -238,11 +277,11 @@ for (const fail of ['cache', 'workspace']) {
   })
 }
 
-test('a live session is refused before any lock or deletion', async (t) => {
-  const f = await fixture(t, { live: true })
+test('a running session is refused before any lock or deletion', async (t) => {
+  const f = await fixture(t, { status: 'running' })
   const result = await f.request()
   assert.equal(result.ok, false)
-  assert.equal(result.results[0].code, 'SESSION_IN_USE')
+  assert.equal(result.results[0].code, 'SESSION_ACTIVE')
   assert.equal(f.calls.open, 0)
   assert.equal(await exists(f.log), true)
 })
@@ -326,4 +365,160 @@ test('an unrelated id is not deleted by another id', async (t) => {
   const result = await f.request('delete', { sessionIds: [OTHER] })
   assert.equal(result.results[0].code, 'NOT_ARCHIVED')
   assert.equal(await exists(f.log), true)
+})
+
+const defer = f => f.request('delete', { sessionIds: [ID], restartIds: [ID] })
+
+for (const resident of [{ status: 'idle', attached: true }, { attached: true }]) {
+  test(`idle ${resident.status ? 'Agent' : 'Session'} is selectable, requires consent and purges on a new Host`, async t => {
+    const options = { ...resident, owned: true }
+    const f = await fixture(t, options)
+    const scan = await f.request('scan', {})
+    assert.equal(scan.deferAvailable, true)
+    assert.equal(scan.entries[0].live, false)
+    assert.equal(scan.entries[0].resident, true)
+    assert.equal((await f.request()).results[0].code, 'SESSION_RESIDENT')
+    assert.equal(f.records.size, 0)
+    assert.equal((await defer(f)).results[0].reason, 'deferred')
+    assert.equal((await defer(f)).results[0].code, 'ALREADY_PENDING')
+    assert.equal((await f.request('scan', {})).entries[0].pending, true)
+    assert.ok(f.archived.has(ID) && f.cache.has(ID) && await exists(f.log))
+    Object.assign(options, { status: undefined, attached: false, owned: false })
+    await f.reload()
+    assert.equal(f.calls.open, 0, 'reloading the plugin is not a restart')
+    assert.ok(f.records.has(ID))
+    await f.reload(true)
+    assert.equal(f.records.size, 0)
+    assert.equal(await exists(f.log), false)
+    assert.equal(f.calls.open, 1)
+    assert.equal(f.calls.close, 1)
+    assert.equal(f.archived.size, 0)
+    assert.equal(f.cache.size, 0)
+    assert.deepEqual(f.calls.emit, [['api-session/removed', ID]])
+  })
+}
+
+for (const reason of ['undo', 'unarchive', 'changed log', 'new generation', 'expired', 'active', 'occupied', 'loaded', 'invalid record']) {
+  test(`restart skips ${reason} without silently retrying later`, async t => {
+    const options = { status: 'idle' }
+    const f = await fixture(t, options)
+    assert.equal((await defer(f)).ok, true)
+    options.status = undefined
+    if (reason === 'undo') assert.equal((await f.request('cancel', { sessionId: ID })).ok, true)
+    if (reason === 'unarchive') {
+      await f.ctx.workspaceRegistry.unarchiveSession(ID)
+      assert.equal(f.records.size, 0)
+      f.archived.add(ID)
+    }
+    if (reason === 'changed log') await fs.appendFile(f.log, 'new event')
+    if (reason === 'new generation') await fs.writeFile(path.join(f.directory, 'session.v3.jsonl.zstd'), 'old')
+    if (reason === 'expired') f.records.get(ID).confirmedAt = Date.now() - 8 * 86400000
+    if (reason === 'active') options.activity = () => [{ kind: 'job' }]
+    if (reason === 'occupied') options.owned = true
+    if (reason === 'loaded') options.attached = true
+    if (reason === 'invalid record') f.records.get(ID).identity = null
+    await f.reload(true)
+    assert.equal(f.records.size, 0)
+    if (reason === 'occupied') assert.equal((await f.request('scan', {})).entries[0].deferredFailure, 'SESSION_IN_USE')
+    Object.assign(options, { owned: false, activity: undefined, attached: false })
+    await f.reload(true)
+    assert.ok(await exists(f.log) && f.archived.has(ID) && f.cache.has(ID))
+    assert.deepEqual(f.calls.detach, [])
+  })
+}
+
+for (const kind of ['turn', 'job', 'subagent', 'schedule']) {
+  test(`active ${kind} blocks immediate and restart deletion`, async t => {
+    const f = await fixture(t, { activity: () => [{ kind }] })
+    const entry = (await f.request('scan', {})).entries[0]
+    assert.equal(entry.live, true)
+    assert.deepEqual(entry.activity, [kind])
+    assert.equal((await f.request()).results[0].code, 'SESSION_ACTIVE')
+    assert.equal((await defer(f)).results[0].code, 'SESSION_ACTIVE')
+    assert.equal(f.records.size + f.calls.open, 0)
+  })
+}
+
+for (const change of ['restored', 'running', 'read handle', 'failed activity check', 'changed log', 'resident']) {
+  test(`writer is always closed without deletion when recheck detects ${change}`, async t => {
+    const options = { onOpen: async ctx => {
+      if (change === 'restored') await ctx.workspaceRegistry.unarchiveSession(ID)
+      if (change === 'running') options.status = 'running'
+      if (change === 'read handle') options.access = 'read'
+      if (change === 'failed activity check') options.activityError = true
+      if (change === 'changed log') await fs.appendFile(f.log, 'changed')
+      if (change === 'resident') options.attached = true
+    } }
+    const f = await fixture(t, options)
+    assert.equal((await f.request()).ok, false)
+    assert.equal(f.calls.close, 1)
+    assert.ok(await exists(f.log) && f.cache.has(ID))
+    assert.deepEqual(f.calls.detach, [])
+  })
+}
+
+test('scans only archived rows and isolates errors from healthy titles and details', async t => {
+  const f = await fixture(t, { members: [ID, OTHER], statError: OTHER, projection: { values: { title: 'cached' } } })
+  assert.equal((await f.request('scan', {})).entries.length, 1)
+  f.archived.add(OTHER)
+  const scan = await f.request('scan', {})
+  assert.equal(scan.entries[0].title, 'cached')
+  assert.equal(scan.entries[0].header.formatVersion, 4)
+  assert.equal(scan.entries[0].cacheFound, true)
+  assert.match(scan.entries[1].problem, /read failed/)
+  assert.equal(scan.danglingCount, 0)
+  assert.equal((await f.request()).ok, true)
+})
+
+test('an unreadable log is never treated as a missing log', async t => {
+  const f = await fixture(t, { missingLog: true, unreadable: true })
+  assert.equal((await f.request('scan', {})).entries[0].problem, 'UNREADABLE_LOG')
+  assert.equal((await f.request()).ok, false)
+  assert.ok(f.archived.has(ID) && f.cache.has(ID))
+})
+
+test('missing-log confirmation cannot authorize removing a newly present log', async t => {
+  const f = await fixture(t)
+  assert.equal((await f.request('delete', { sessionId: ID, missingIds: [ID] })).results[0].code, 'SESSION_CHANGED')
+  assert.equal(f.calls.open, 0)
+  assert.ok(await exists(f.log))
+})
+
+test('writer failures retain diagnostics distinct from activity', async t => {
+  const f = await fixture(t, { lockError: true })
+  const [row] = (await f.request()).results
+  assert.equal(row.code, 'LOCK_UNAVAILABLE')
+  assert.match(row.message, /invalid log/)
+})
+
+test('unknown activity or agent status fails closed', async t => {
+  for (const options of [{ activityError: true }, { status: 'other' }]) {
+    const f = await fixture(t, options)
+    assert.ok((await f.request('scan', {})).entries[0].problem)
+    assert.equal((await defer(f)).results[0].code, 'ACTIVITY_UNAVAILABLE')
+    assert.equal(f.calls.open + f.records.size, 0)
+  }
+})
+
+test('owner Peer, same origin and JSON are required on all three routes', async t => {
+  const options = { role: 'guest' }
+  const f = await fixture(t, options)
+  for (const route of ['scan', 'delete', 'cancel']) {
+    options.role = 'guest'
+    options.headers = {}
+    assert.equal((await f.request(route)).status, 403)
+    options.role = 'owner'
+    options.headers = { origin: 'https://elsewhere.invalid' }
+    assert.equal((await f.request(route)).status, 403)
+    options.headers = { 'content-type': 'application/json-other' }
+    assert.equal((await f.request(route)).status, 415)
+  }
+  assert.equal(f.calls.open, 0)
+})
+
+test('notification errors do not suggest repeating an already committed purge', async t => {
+  const f = await fixture(t, { notifyError: true })
+  const [result] = (await f.request()).results
+  assert.ok(result.ok && result.warnings.length === 1)
+  assert.equal(f.archived.size, 0)
 })

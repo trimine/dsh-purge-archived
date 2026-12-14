@@ -4,39 +4,40 @@
 
 ## 中文
 
-**清理已归档对话**是 DeepSeek Harness 的本地会话清理插件：在插件里选好已归档对话，点一次删除，由插件完成本地日志、缓存与登记记录的清理，不需要手动翻磁盘。
+**清理已归档对话**用于删除 DeepSeek Harness 本地归档。未加载的对话可立即删除。显示「空闲 · 已加载」时，勾选对话，点击「删除所选」，再确认「下次启动时删除」。重启前可在面板点击「撤销」。
 
 ### 为什么需要它
 
-DSH 本身不提供会话删除：归档只写一个标记，日志文件会一直留在磁盘上。本插件补上这个缺失的操作，并且只在**归档集合内**的对话上执行。
+DSH 归档后会保留本地对话日志。插件只清理**归档集合内**的对话。
 
 ### 删除是怎么做的
 
-1. 先取得该会话的**存储写入锁**（`sessionPersistence.open(id, 'write')`）。这把锁是跨进程的：拿到它就说明没有别的 DSH 进程、也没有正在运行的 Agent 持有该会话。
-2. 持锁删除该会话目录下的日志文件（所有格式代）。
-3. 释放锁并确认 `stat(id)` 已查不到该会话；**确认失败就不动登记记录**，避免“列表里没了、磁盘还在”。
-4. 再清理：归档标记、各工作区成员记录、投影缓存记录。
-5. 通知已连接的客户端移除该行。
+1. 通过 DSH 的 `workspace/session-activity` 检查 Agent 回合、后台作业、子代理和定时任务。存在活动或无法核实状态时拒绝删除。
+2. 对冷会话取得 `sessionPersistence.open(id, 'write')` 写入锁，复核所有代日志后持锁删除。空闲但仍加载的会话无法在同一 Host 进程内安全释放其所有者持有的锁，因此可将请求保存到清理插件的本地存储，待**完全退出并重新打开 DSH**后再尝试。
+3. 重启后的请求再次核对归档状态、会话创建时间、所选日志和全部格式代的文件指纹。日志变化、仍有活动或仍被本机加载时会跳过；请求不会自动反复尝试。
+4. 日志确认消失后，清理投影缓存、工作区成员与归档标记，并通知已连接的客户端。
 
-日志先删、登记后删，是为了让中断的操作退化成“无效条目”，下次再清理一次即可完成，不会出现数据假删除。
+重启删除请求 7 天内有效。取消归档也会撤销请求。插件会在执行前移除请求，失败后需重新确认。普通页面刷新和同一进程内的插件重载不会触发删除。若日志已删除但登记清理中断，可再用「清理无日志条目」完成清理。
 
 ### 面板与入口
 
-- 侧边栏 **清理已归档对话**：列出已归档对话与已无日志的残留条目，支持勾选、全选、批量删除。
+- 侧边栏 **清理已归档对话**：列出已归档对话、活动状态和日志信息，支持勾选、全选、批量删除与撤销待重启删除。
 - 会话「…」菜单 **永久删除…**：单条删除。
 - 展开条目可查看会话 ID、日志目录、日志文件及大小、缓存状态、日志格式，并复制 ID 或路径。
 
 ### 会删除什么，不会删除什么
 
-会删除：该会话的本地日志文件、会话目录、投影缓存记录、归档标记、工作区成员记录。
+插件会删除该会话的本地日志、投影缓存记录、归档标记和工作区成员记录。仅在会话目录为空时移除该目录，保留后端锁文件。DSH 自行在下次搜索时更新派生索引。
 
-不会删除：工作目录里的文档或代码成果、被多个会话共享的附件、子会话中的历史副本、备份与外部导出。这些数据不属于单个对话独占，需要单独处理。
+插件保留工作目录里的文档和代码、附件、子会话中的历史副本、备份与外部导出。
 
 ### 无法删除的情况
 
 插件会明确报告，不会假装成功：
 
-- 会话正在打开或仍有运行中的写入者 → 先关闭该对话或等本轮结束，再重试。
+- 会话仍有 Agent 回合、后台任务、子代理或定时任务 → 等待任务结束后刷新。
+- 对话空闲但 DSH 仍持有它 → 可选择下次完整重启时删除；退出 DSH 前可以撤销。
+- 另一个 DSH 进程持有写入锁 → 关闭该实例或等待写入结束；插件不会把锁争用误报成运行中的 Agent。
 - 日志文件删不掉（被其他程序占用等）→ 登记记录保持不变，可重试；详情里有具体路径。
 - 已不在归档集合中 → 拒绝删除，避免误删普通对话。
 
@@ -52,7 +53,7 @@ dsh plugin --profile desktop add dsh-purge-archived
 
 ### 兼容性与隐私
 
-开发与验证环境为 DSH `0.2.1-rc.5`、Windows 桌面端；其他版本与平台未全面验证。依赖标准 Web/Desktop 组合中的会话持久化、工作区注册表、存储域与连接认证服务。
+本版本针对 DSH `0.3.0-rc.1` 的 Web/Desktop 服务与槽位 API。日志写入锁和存储删除以 DSH JSONL 后端为目标；重启请求保存于 DSH `json` key-value 后端。
 
 扫描与删除入口仅向通过 DSH 认证的 owner 开放，同源校验；插件不上传对话内容，也不访问外部网络。
 
@@ -60,39 +61,40 @@ dsh plugin --profile desktop add dsh-purge-archived
 
 ## English
 
-**Clean up archived chats** deletes archived DeepSeek Harness conversations from local storage, from inside the plugin — no manual digging through the disk.
+**Clean up archived chats** deletes archived DeepSeek Harness conversations. Unloaded chats can be deleted immediately. For an **Idle · loaded** chat, choose **Delete selected** and confirm **Delete on restart**. Undo the request in the panel before quitting if needed.
 
 ### Why
 
-DSH ships no conversation deletion: archiving only writes a mark, and the log stays on disk forever. This plugin adds that missing operation, restricted to conversations in the **archive set**.
+DSH keeps archived logs on disk. The plugin only removes conversations in the **archive set**.
 
 ### How deletion works
 
-1. Take the conversation's **storage writer lock** (`sessionPersistence.open(id, 'write')`). The lock is cross-process: holding it proves no other DSH process and no running Agent owns the conversation.
-2. While holding it, delete the log files (all format generations) in the conversation directory.
-3. Release the lock and confirm `stat(id)` no longer resolves. **If that check fails, registry state is left untouched**, so a conversation never disappears from the list while its data survives.
-4. Then clear the archive mark, every workspace membership, and the projection-cache record.
-5. Notify connected clients so the row disappears immediately.
+1. Check DSH's `workspace/session-activity` providers for Agent turns, background jobs, subagents, and schedules. Active work or an inconclusive check blocks deletion.
+2. For a cold Session, acquire `sessionPersistence.open(id, 'write')`, verify every log generation, and delete while holding the writer lock. When an idle Session remains loaded and its owner still holds the lock, schedule deletion in local storage for the next **full DSH restart**.
+3. At restart, recheck the archive mark, Session creation time, selected log, and physical fingerprints for all format generations. Changed logs, active work, and Sessions still loaded in the process are skipped and never retried repeatedly.
+4. After log absence is verified, clear the projection cache, workspace membership, and archive mark, then notify connected clients.
 
-Logs are removed before registry state on purpose: an interrupted run degrades into a "dangling" entry that a later cleanup finishes, never into a fake deletion.
+Requests expire after seven days. Unarchiving also cancels the request. The plugin removes the pending record before the attempt, so a failure requires fresh confirmation. Page refresh and same-process plugin reload do not trigger deletion. If cleanup stops after log removal, use **Clean up missing logs** to finish removing the records.
 
 ### Surfaces
 
-- Sidebar **Clean up archived chats**: archived conversations plus entries whose log is already gone; select, select all, delete in bulk.
+- Sidebar **Clean up archived chats**: archived conversations with activity and log details; select, select all, delete in bulk, and undo pending restart requests.
 - Session `...` menu **Delete permanently…**: single deletion.
 - Expand a row for the session ID, log directory, log files and sizes, cache state and log format, with copy buttons.
 
 ### What is and is not deleted
 
-Deleted: the conversation's local log files, its session directory, projection-cache record, archive mark and workspace memberships.
+The plugin deletes local log files, projection-cache records, archive marks and workspace memberships. It removes empty session directories and leaves backend lock files in place. DSH reconciles its derived index on the next search.
 
-Not deleted: documents or code in your working directory, attachments shared by several conversations, history copied into child sessions, backups and external exports. Those are not owned by a single conversation and need separate handling.
+The plugin leaves working files, attachments, history copied to child sessions, backups and exports intact.
 
 ### When deletion is refused
 
 The plugin reports the reason instead of pretending success:
 
-- The conversation is open or still has a running writer → close it or wait for the turn to finish, then retry.
+- Agent turns, background jobs, subagents, or schedules are active → wait for the work to finish and refresh.
+- The conversation is idle but still loaded by DSH → choose deletion on the next full restart and undo it before quitting if needed.
+- Another DSH process owns the writer lock → close that instance or wait; lock contention is not reported as Agent activity.
 - The log file cannot be removed (held by another program, for example) → registry state stays unchanged and the operation can be retried; the exact path is in Details.
 - The conversation is no longer in the archive set → refused, so ordinary conversations are never touched.
 
@@ -108,7 +110,7 @@ For a source checkout, point the plugin manager at that directory and keep it in
 
 ### Compatibility and privacy
 
-Developed and verified against DSH `0.2.1-rc.5` on Windows desktop; other versions and platforms are not comprehensively verified. Requires the standard Web/Desktop session persistence, workspace registry, storage domain and authenticated connection services.
+This release targets the DSH `0.3.0-rc.1` Web/Desktop service and slot APIs. Log deletion uses the DSH JSONL backend; restart requests use DSH's `json` key-value backend.
 
 Scan and delete entry points are restricted to an authenticated DSH owner and checked for same-origin requests. The plugin uploads no conversation content and makes no outbound network calls.
 
