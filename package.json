@@ -1,6 +1,6 @@
 {
   "name": "dsh-purge-archived",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Safely delete archived DeepSeek Harness conversations: remove cold logs now or defer idle loaded sessions to the next Host restart with a verified, cancellable request.",
   "icon": "icon.svg",
   "author": "trimine",

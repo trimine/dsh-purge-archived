@@ -1,5 +1,17 @@
 # Changelog / 更新记录
 
+## 1.2.1
+
+### 中文
+
+- 修复 Finder 和 Windows 资源管理器生成的元数据导致归档会话检查失败、无法立即删除或安排重启删除的问题。感谢 [@Lord-Klavier](https://github.com/Lord-Klavier) 在 [#1](https://github.com/trimine/dsh-purge-archived/pull/1) 中反馈。
+- 保留已识别的元数据和配对的 AppleDouble 文件。它们不计入日志大小和重启校验指纹。未知文件、链接和子目录仍会阻止删除。
+
+### English
+
+- Fix Finder and Windows Explorer metadata blocking scans, immediate deletion and deletion on restart. Thanks to [@Lord-Klavier](https://github.com/Lord-Klavier) for reporting this in [#1](https://github.com/trimine/dsh-purge-archived/pull/1).
+- Preserve recognized metadata and paired AppleDouble files. Exclude them from log sizes and restart fingerprints. Unknown files, links and subdirectories still block deletion.
+
 ## 1.2.0
 
 ### 中文

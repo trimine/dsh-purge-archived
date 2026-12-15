@@ -4,7 +4,7 @@
 import { strict as assert } from 'node:assert'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm, realpath } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, realpath, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -79,9 +79,15 @@ async function host(root, phase, [idle, cold, keep], compression) {
         await workspace.attachSession(idle)
         await registry.archiveSession(idle)
         await assert.rejects(persistence.open(idle, 'write'), { name: 'SessionAlreadyOwnedError' })
+        const coldLog = (await persistence.stat(cold)).location.path
+        const finder = path.join(path.dirname(coldLog), '.DS_Store')
+        const sidecar = path.join(path.dirname(coldLog), `._${path.basename(coldLog)}`)
+        await writeFile(finder, 'finder')
+        await writeFile(sidecar, 'sidecar')
         await ctx.plugin(plugin).await()
         const scan = await request('scan')
         assert.equal(scan.entries.length, 2)
+        assert.equal(scan.entries.find(entry => entry.sessionId === cold).problem, undefined)
         const row = scan.entries.find(entry => entry.sessionId === idle)
         assert.equal(row.live, false)
         assert.equal(row.resident, true)
@@ -90,7 +96,10 @@ async function host(root, phase, [idle, cold, keep], compression) {
         assert.equal(result.ok, true, JSON.stringify(result))
         assert.deepEqual(result.results.map(item => item.reason), ['archived', 'deferred'])
         assert.equal(await persistence.stat(cold), undefined)
-        assert.ok(await persistence.stat(idle))
+        assert.equal(await readFile(finder, 'utf8'), 'finder')
+        assert.equal(await readFile(sidecar, 'utf8'), 'sidecar')
+        const idleLog = (await persistence.stat(idle)).location.path
+        await writeFile(path.join(path.dirname(idleLog), 'desktop.ini'), 'explorer')
         assert.equal((await request('scan')).entries[0].pending, true)
       } finally {
         await data.close()
@@ -99,11 +108,12 @@ async function host(root, phase, [idle, cold, keep], compression) {
       }
     } else {
       assert.deepEqual([...registry.archivedSessionIds], [idle])
-      assert.ok(await persistence.stat(idle))
+      const idleLog = (await persistence.stat(idle)).location.path
       await ctx.plugin(plugin).await()
       const scan = await request('scan')
       assert.deepEqual(scan.entries, [], JSON.stringify(scan))
       assert.equal(await persistence.stat(idle), undefined)
+      assert.equal(await readFile(path.join(path.dirname(idleLog), 'desktop.ini'), 'utf8'), 'explorer')
       assert.equal(ctx.storageDomain.get('session_projcache').table('sessions').get(idle), undefined)
       assert.deepEqual([...registry.archivedSessionIds], [])
       assert.deepEqual([...workspace.sessionIds], [keep])

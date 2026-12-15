@@ -231,6 +231,85 @@ test('cold archived session is deleted while holding the writer lock', async (t)
   assert.deepEqual(f.calls.emit, [['api-session/removed', ID]])
 })
 
+test('desktop metadata is preserved and excluded from the scan and multi-generation purge', async t => {
+  const f = await fixture(t)
+  const old = path.join(f.directory, 'session.jsonl.zstd')
+  await fs.writeFile(old, 'history')
+  const before = await f.request('scan', {})
+  const metadata = ['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini',
+    '._.DS_Store', '._session.lock', '._session.jsonl.zstd', '._session.v4.jsonl.zstd']
+  if (process.platform !== 'win32') metadata.push('Icon\r')
+  for (const name of metadata) await fs.writeFile(path.join(f.directory, name), `keep ${name}`)
+  const scan = await f.request('scan', {})
+  assert.equal(scan.entries[0].problem, undefined)
+  assert.deepEqual(scan.entries[0].files.map(file => file.path).sort(), [old, f.log, f.lock].sort())
+  assert.equal(scan.totalBytes, before.totalBytes)
+  assert.equal(scan.entries[0].updatedAt, before.entries[0].updatedAt)
+  const [result] = (await f.request()).results
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.removed, [old, f.log])
+  assert.equal(f.logExistsAtClose, false)
+  assert.ok(await exists(f.lock))
+  for (const name of metadata) assert.equal(await fs.readFile(path.join(f.directory, name), 'utf8'), `keep ${name}`)
+  assert.equal(f.archived.size + f.cache.size, 0)
+})
+
+for (const name of ['._notes.txt', '._session.v8.jsonl.zstd', '.DS_Store.bak', 'session.v3.jsonl']) {
+  test(`desktop metadata does not relax the directory checks for ${name}`, async t => {
+    const f = await fixture(t)
+    await fs.writeFile(path.join(f.directory, '.DS_Store'), 'keep')
+    const extra = path.join(f.directory, name)
+    await fs.writeFile(extra, 'extra')
+    const scan = await f.request('scan', {})
+    assert.equal(scan.entries[0].problem, `Unrecognized session directory entry: ${name}`)
+    assert.equal((await f.request()).ok, false)
+    assert.equal(f.calls.open, 0)
+    assert.ok(await exists(f.log) && await exists(extra) && f.archived.has(ID))
+  })
+}
+
+for (const type of ['directory', 'hard link', 'symbolic link']) {
+  test(`a ${type} with a metadata name blocks deletion`, async t => {
+    const f = await fixture(t)
+    const extra = path.join(f.directory, '.DS_Store')
+    const target = path.join(path.dirname(f.directory), 'keep')
+    if (type === 'directory') await fs.mkdir(extra)
+    if (type === 'hard link') {
+      await fs.writeFile(target, 'keep')
+      await fs.link(target, extra)
+    }
+    if (type === 'symbolic link') {
+      await fs.mkdir(target)
+      await fs.symlink(target, extra, process.platform === 'win32' ? 'junction' : 'dir')
+    }
+    try {
+      assert.ok((await f.request('scan', {})).entries[0].problem)
+      assert.equal((await f.request()).ok, false)
+      assert.equal(f.calls.open, 0)
+      assert.ok(await exists(f.log) && f.archived.has(ID))
+      await fs.lstat(extra)
+    } finally {
+      // Windows directory junctions use RemoveDirectory, not DeleteFile.
+      if (type === 'symbolic link') {
+        if (process.platform === 'win32') await fs.rmdir(extra)
+        else await fs.unlink(extra)
+      }
+    }
+  })
+}
+
+test('a snapshot without a backend location remains ineligible for deletion', async t => {
+  const f = await fixture(t)
+  f.ctx.sessionPersistence.root = path.dirname(path.dirname(f.directory))
+  f.ctx.sessionPersistence.stat = async id => ({ ...await f.stat(id), location: undefined })
+  const scan = await f.request('scan', {})
+  assert.ok(scan.entries[0].problem)
+  assert.equal(scan.danglingCount, 0)
+  assert.equal((await f.request()).ok, false)
+  assert.equal(f.calls.open, 0)
+  assert.ok(await exists(f.log) && f.archived.has(ID) && f.cache.has(ID))
+})
+
 for (const [name, options] of Object.entries({
   'wrong backend': { kind: 'other' },
   'wrong parent': { location: log => path.join(path.dirname(path.dirname(log)), path.basename(log)) },
@@ -368,6 +447,24 @@ test('an unrelated id is not deleted by another id', async (t) => {
 })
 
 const defer = f => f.request('delete', { sessionIds: [ID], restartIds: [ID] })
+
+test('new and updated metadata do not invalidate restart deletion or get removed', async t => {
+  const options = { status: 'idle' }
+  const f = await fixture(t, options)
+  const finder = path.join(f.directory, '.DS_Store')
+  const sidecar = path.join(f.directory, '._session.v4.jsonl.zstd')
+  await fs.writeFile(finder, 'old')
+  assert.equal((await defer(f)).ok, true)
+  await fs.writeFile(finder, 'updated')
+  await fs.writeFile(sidecar, 'keep')
+  options.status = undefined
+  await f.reload(true)
+  assert.equal(f.calls.open, 1)
+  assert.equal(await exists(f.log), false)
+  assert.equal(await fs.readFile(finder, 'utf8'), 'updated')
+  assert.equal(await fs.readFile(sidecar, 'utf8'), 'keep')
+  assert.equal(f.archived.size + f.cache.size + f.records.size, 0)
+})
 
 for (const resident of [{ status: 'idle', attached: true }, { attached: true }]) {
   test(`idle ${resident.status ? 'Agent' : 'Session'} is selectable, requires consent and purges on a new Host`, async t => {

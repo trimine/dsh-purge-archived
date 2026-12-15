@@ -39,6 +39,7 @@ const MAX_BODY_BYTES = 64 * 1024
 const MAX_BATCH = 500
 const LOG_FILE = /^session(?:\.v[1-9]\d*)?\.jsonl(?:\.zstd)?$/
 const LOCK_FILES = new Set(['session.lock'])
+const DESKTOP_METADATA = new Set(['.DS_Store', '.localized', 'Icon\r', 'Thumbs.db', 'desktop.ini'])
 const CACHE_DOMAIN = 'session_projcache'
 const CACHE_TABLE = 'sessions'
 
@@ -52,22 +53,35 @@ function ownedDirectory(id, snapshot) {
   return path.dirname(file)
 }
 
+function isDesktopMetadata(name, names) {
+  if (DESKTOP_METADATA.has(name)) return true
+  if (!name.startsWith('._')) return false
+  // AppleDouble sidecars must have a recognized sibling in this same listing.
+  const sibling = name.slice(2)
+  return names.has(sibling) && (LOG_FILE.test(sibling) || LOCK_FILES.has(sibling) || DESKTOP_METADATA.has(sibling))
+}
+
 async function generationPlan(directory, snapshot) {
   await assertPlainPath(directory)
   const current = snapshot.location.path
+  const entries = await fs.readdir(directory, { withFileTypes: true })
+  const names = new Set(entries.map(entry => entry.name))
   const files = []
   const identities = []
   let sizeBytes = 0
   let updatedAt = 0
-  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+  for (const entry of entries) {
     const lock = LOCK_FILES.has(entry.name)
-    if (!entry.isFile() || (!lock && (!LOG_FILE.test(entry.name) ||
-        entry.name.endsWith('.zstd') !== current.endsWith('.zstd')))) {
+    const metadata = isDesktopMetadata(entry.name, names)
+    const log = LOG_FILE.test(entry.name) && entry.name.endsWith('.zstd') === current.endsWith('.zstd')
+    if (!entry.isFile() || (!lock && !metadata && !log)) {
       throw new Error(`Unrecognized session directory entry: ${entry.name}`)
     }
     const file = path.join(directory, entry.name)
     const info = await fs.lstat(file, { bigint: true })
     if (!info.isFile() || info.nlink !== 1n) throw new Error(`Refusing linked file: ${entry.name}`)
+    // Preserve file-manager metadata outside the log totals, fingerprint and deletion plan.
+    if (metadata) continue
     files.push({ path: file, bytes: Number(info.size), lock })
     if (lock) continue
     sizeBytes += Number(info.size)

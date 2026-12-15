@@ -29,6 +29,8 @@ DSH 归档后会保留本地对话日志。插件只清理**归档集合内**的
 
 插件会删除该会话的本地日志、投影缓存记录、归档标记和工作区成员记录。仅在会话目录为空时移除该目录，保留后端锁文件。DSH 自行在下次搜索时更新派生索引。
 
+Finder 和资源管理器生成的 `.DS_Store`、`.localized`、`Icon\r`、`Thumbs.db`、`desktop.ini` 会保留在原处。插件也会保留与同目录日志、锁文件或上述元数据配对的 `._` 文件。这些文件不计入日志大小，不影响重启删除。目录中有其他未知文件、子目录或链接时，插件仍会拒绝删除。
+
 插件保留工作目录里的文档和代码、附件、子会话中的历史副本、备份与外部导出。
 
 ### 无法删除的情况
@@ -85,6 +87,8 @@ Requests expire after seven days. Unarchiving also cancels the request. The plug
 ### What is and is not deleted
 
 The plugin deletes local log files, projection-cache records, archive marks and workspace memberships. It removes empty session directories and leaves backend lock files in place. DSH reconciles its derived index on the next search.
+
+The plugin preserves Finder and Explorer metadata (`.DS_Store`, `.localized`, `Icon\r`, `Thumbs.db`, `desktop.ini`) and `._` sidecars paired with a log, lock file or listed metadata file in the same directory. These files do not count toward log size or affect restart deletion. Unknown files, subdirectories and links still block deletion.
 
 The plugin leaves working files, attachments, history copied to child sessions, backups and exports intact.
 
