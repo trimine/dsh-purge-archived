@@ -127,11 +127,10 @@ Report issues at [GitHub Issues](https://github.com/trimine/dsh-purge-archived/i
 共创模型 / AI collaborators:
 
 - DeepSeek V4.1 Flash
-- GPT-6 Astra
 - Gemini 4 Carbon
+- GPT-6 Astra
 - GPT-6.2 Astra
 - GPT-6.3 Astra
-- Codex (GPT-5)
 
 ## License
 
