@@ -1,5 +1,23 @@
 # Changelog / 更新记录
 
+## 1.3.0
+
+### 中文
+
+- 适配 DSH 0.3.0-rc.3，最低版本由 rc.1 调整为 rc.3。无法核对 JSONL 日志是否存在时，停止删除并保留登记记录。
+- 新增可选的工作区清空。默认保留文件，仅单条对话可申请清空独占目录。预览路径、数量和大小后，输入目录名二次确认。清空包括隐藏文件、既有文件和 `.git`，保留根目录。
+- 重启删除会再次核对日志和目录指纹。撤销或取消归档会同时取消文件清空。单条请求移除失败不会阻止其他请求继续处理。
+- 多代日志清理中断后，在同一次运行中重试时仍识别已核实且未变化的 AppleDouble 配对文件。
+- 调整确认弹窗的主题遮罩、可滚动内容、键盘焦点和窄屏按钮。混合批次分别显示立即删除、重启删除及仅清理登记的数量。状态变化或请求超时后需重新核对。
+
+### English
+
+- Target DSH 0.3.0-rc.3 and raise the minimum from rc.1 to rc.3. Keep registry entries when JSONL absence cannot be verified.
+- Add opt-in cleanup for a single chat's dedicated workspace. Files are kept by default. Review the path, counts and size, then type the folder name to confirm. Cleanup includes hidden and pre-existing files and `.git`, preserving the root folder.
+- Recheck log and folder fingerprints on restart. Undo or unarchive to cancel both operations. Isolate failures while consuming individual pending requests.
+- Recognize previously verified, unchanged AppleDouble sidecars on same-process retries of interrupted multi-generation cleanup.
+- Align the confirmation dialog with the DSH theme, scroll long content, improve keyboard focus and adapt buttons to narrow screens. Show separate counts for immediate, deferred and record-only cleanup. Require fresh review after changes or timeouts.
+
 ## 1.2.1
 
 ### 中文

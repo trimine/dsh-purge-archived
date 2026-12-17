@@ -6,6 +6,18 @@
 
 **清理已归档对话**用于删除 DeepSeek Harness 本地归档。未加载的对话可立即删除。显示「空闲 · 已加载」时，勾选对话，点击「删除所选」，再确认「下次启动时删除」。重启前可在面板点击「撤销」。
 
+### 可选操作：清空工作区
+
+**默认保留工作区文件。** 如需一并清空，请先备份，再在清理面板只选一个有日志的归档对话，点击「删除所选」。也可从该对话的「…」菜单进入。
+
+1. 勾选「同时清空工作区文件夹」，点击「核对文件范围」。这一步只预览，不删除。
+2. 逐项核对完整路径、文件数、子文件夹数和大小。清空范围包括隐藏文件、原有文档、代码和 `.git`，即使它们与对话无关。操作不经过回收站。
+3. 输入弹窗指定的文件夹名，再点击「删除对话并清空文件」或「重启时删除对话和文件」。点击「上一步」或按 Esc 可退出确认。预览 5 分钟内有效，只能用一次。
+
+清空后保留工作区根目录及其登记。批量删除和「清理无日志条目」不能清空工作区。插件要求会话日志中的工作目录与 DSH 登记的独占目录一致。共享或嵌套的工作区、盘符根目录、用户主目录、受保护目录、链接、跨设备条目或超过 20,000 个条目或 64 层的目录会被拒绝。可以取消勾选后只删除对话。
+
+重启前撤销或取消归档会同时取消两项操作。执行前重新核对日志及目录清单的指纹，发生变化时跳过。请先关闭正在使用目录的其他程序。清空按已核对的清单逐项执行，无法原子回滚。若日志删除后清空中断，可能有部分文件已删除，请先检查目录，再处理无日志登记。
+
 ### 为什么需要它
 
 DSH 归档后会保留本地对话日志。插件只清理**归档集合内**的对话。
@@ -31,7 +43,7 @@ DSH 归档后会保留本地对话日志。插件只清理**归档集合内**的
 
 Finder 和资源管理器生成的 `.DS_Store`、`.localized`、`Icon\r`、`Thumbs.db`、`desktop.ini` 会保留在原处。插件也会保留与同目录日志、锁文件或上述元数据配对的 `._` 文件。这些文件不计入日志大小，不影响重启删除。目录中有其他未知文件、子目录或链接时，插件仍会拒绝删除。
 
-插件保留工作目录里的文档和代码、附件、子会话中的历史副本、备份与外部导出。
+普通删除保留工作目录里的文档和代码。单独确认清空时，目录内的附件、备份和导出也会删除。插件不会追踪或清理其他目录中的副本。
 
 ### 无法删除的情况
 
@@ -55,7 +67,7 @@ dsh plugin --profile desktop add dsh-purge-archived
 
 ### 兼容性与隐私
 
-本版本针对 DSH `0.3.0-rc.1` 的 Web/Desktop 服务与槽位 API。日志写入锁和存储删除以 DSH JSONL 后端为目标；重启请求保存于 DSH `json` key-value 后端。
+本版本针对 DSH `0.3.0-rc.3` 的 Web/Desktop 服务与槽位 API，声明支持 `^0.3.0-rc.3`。使用 DSH JSONL 后端（Zstandard 或未压缩）验证日志是否存在并取得写锁。重启请求保存于 DSH `json` 键值存储，清空工作区只额外保存清单指纹。
 
 扫描与删除入口仅向通过 DSH 认证的 owner 开放，同源校验；插件不上传对话内容，也不访问外部网络。
 
@@ -64,6 +76,18 @@ dsh plugin --profile desktop add dsh-purge-archived
 ## English
 
 **Clean up archived chats** deletes archived DeepSeek Harness conversations. Unloaded chats can be deleted immediately. For an **Idle · loaded** chat, choose **Delete selected** and confirm **Delete on restart**. Undo the request in the panel before quitting if needed.
+
+### Optional workspace cleanup
+
+**Workspace files are kept by default.** Back up the folder first. Select one archived chat with a stored log and choose **Delete selected**, or open **Delete permanently…** in that chat's menu.
+
+1. Check **Also empty the workspace folder** and choose **Review files**. The preview does not delete anything.
+2. Check the full path, file count, subfolder count and size. This includes hidden files, existing documents, source code and `.git`, even if unrelated to the chat. Deletion bypasses the recycle bin.
+3. Type the folder name shown in the dialog, then choose **Delete chat and files** or **Delete both on restart**. Choose **Back** or press Escape to leave the confirmation. Each preview is valid once for five minutes.
+
+The workspace folder and its registration remain. Batch deletion and missing-log cleanup cannot empty folders. The recorded working directory must match a dedicated, registered workspace. Shared or nested workspaces, volume roots, home and protected folders, links, cross-device entries, and trees exceeding 20,000 entries or 64 levels are refused. Uncheck the option to delete only the chat.
+
+Undoing the request or unarchiving before restart cancels both operations. The Host rechecks the log and folder fingerprints before proceeding and skips changed entries. Close other programs using the directory first. Cleanup processes the reviewed list one item at a time and cannot roll back. If it stops after log removal, some files may already be gone. Check the folder before cleaning up missing-log records.
 
 ### Why
 
@@ -90,7 +114,7 @@ The plugin deletes local log files, projection-cache records, archive marks and 
 
 The plugin preserves Finder and Explorer metadata (`.DS_Store`, `.localized`, `Icon\r`, `Thumbs.db`, `desktop.ini`) and `._` sidecars paired with a log, lock file or listed metadata file in the same directory. These files do not count toward log size or affect restart deletion. Unknown files, subdirectories and links still block deletion.
 
-The plugin leaves working files, attachments, history copied to child sessions, backups and exports intact.
+Ordinary deletion preserves working files. Separately confirming folder cleanup also removes attachments, backups and exports inside that folder. The plugin does not seek out copies elsewhere.
 
 ### When deletion is refused
 
@@ -114,7 +138,7 @@ For a source checkout, point the plugin manager at that directory and keep it in
 
 ### Compatibility and privacy
 
-This release targets the DSH `0.3.0-rc.1` Web/Desktop service and slot APIs. Log deletion uses the DSH JSONL backend; restart requests use DSH's `json` key-value backend.
+This release targets the DSH `0.3.0-rc.3` Web/Desktop service and slot APIs and declares `^0.3.0-rc.3`. Log checks and locking use DSH's JSONL backend (Zstandard or uncompressed). Restart requests use the `json` key-value backend. Folder cleanup adds only a tree fingerprint to the request.
 
 Scan and delete entry points are restricted to an authenticated DSH owner and checked for same-origin requests. The plugin uploads no conversation content and makes no outbound network calls.
 

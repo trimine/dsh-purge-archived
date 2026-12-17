@@ -14,8 +14,10 @@
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { assertPlainPath } from './path-safety.js'
 import { fingerprint, openPending } from './pending.js'
+import { emptyWorkspace, planWorkspace } from './workspace.js'
 
 export const inject = [
   'webServer',
@@ -34,6 +36,8 @@ export const inject = [
 const ROUTE_DELETE = '/dsh-purge-archived/delete'
 const ROUTE_SCAN = '/dsh-purge-archived/scan'
 const ROUTE_CANCEL = '/dsh-purge-archived/cancel'
+const ROUTE_PREVIEW = '/dsh-purge-archived/workspace-preview'
+const PREVIEW_LIFETIME = 5 * 60 * 1000
 const SAFE_SESSION_ID = /^session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_BODY_BYTES = 64 * 1024
 const MAX_BATCH = 500
@@ -61,37 +65,51 @@ function isDesktopMetadata(name, names) {
   return names.has(sibling) && (LOG_FILE.test(sibling) || LOCK_FILES.has(sibling) || DESKTOP_METADATA.has(sibling))
 }
 
-async function generationPlan(directory, snapshot) {
+async function generationPlan(directory, snapshot, interrupted) {
   await assertPlainPath(directory)
   const current = snapshot.location.path
   const entries = await fs.readdir(directory, { withFileTypes: true })
   const names = new Set(entries.map(entry => entry.name))
   const files = []
   const identities = []
+  const sidecars = new Map()
   let sizeBytes = 0
   let updatedAt = 0
   for (const entry of entries) {
     const lock = LOCK_FILES.has(entry.name)
+    const file = path.join(directory, entry.name)
     const metadata = isDesktopMetadata(entry.name, names)
+    const prior = interrupted?.get(file)
     const log = LOG_FILE.test(entry.name) && entry.name.endsWith('.zstd') === current.endsWith('.zstd')
-    if (!entry.isFile() || (!lock && !metadata && !log)) {
+    if (!entry.isFile() || (!lock && !metadata && !log && !prior)) {
       throw new Error(`Unrecognized session directory entry: ${entry.name}`)
     }
-    const file = path.join(directory, entry.name)
     const info = await fs.lstat(file, { bigint: true })
     if (!info.isFile() || info.nlink !== 1n) throw new Error(`Refusing linked file: ${entry.name}`)
+    const physical = [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
+    // An interrupted purge may have removed the paired generation but not the
+    // selected log. Only recognize the exact sidecar we previously observed.
+    if (prior && !metadata) {
+      if (prior !== physical) throw new Error(`Unrecognized session directory entry: ${entry.name}`)
+      continue
+    }
     // Preserve file-manager metadata outside the log totals, fingerprint and deletion plan.
-    if (metadata) continue
+    if (metadata) {
+      if (entry.name.startsWith('._') && LOG_FILE.test(entry.name.slice(2))) {
+        sidecars.set(path.join(directory, entry.name.slice(2)), { file, physical })
+      }
+      continue
+    }
     files.push({ path: file, bytes: Number(info.size), lock })
     if (lock) continue
     sizeBytes += Number(info.size)
     updatedAt = Math.max(updatedAt, Number(info.mtimeMs))
-    identities.push([entry.name, info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':'))
+    identities.push(`${entry.name}:${physical}`)
   }
   if (!files.some(file => file.path === current)) throw new Error('The selected log is missing')
   // Keep the backend's selected generation until last so an interrupted purge remains discoverable.
   const paths = files.filter(file => !file.lock && file.path !== current).map(file => file.path)
-  return { files, sizeBytes, updatedAt, paths: [...paths, current], identity: fingerprint(snapshot, identities) }
+  return { files, sidecars, sizeBytes, updatedAt, paths: [...paths, current], identity: fingerprint(snapshot, identities) }
 }
 
 export async function apply(ctx) {
@@ -99,6 +117,8 @@ export async function apply(ctx) {
   let queue = Promise.resolve()
   let stopping = false
   const deferredFailures = new Map()
+  const previews = new Map()
+  const interrupted = new Map()
   let current
   try {
     pending = await openPending(ctx)
@@ -119,6 +139,8 @@ export async function apply(ctx) {
       current.cancelled = true
     }
     deferredFailures.delete(sessionId)
+    previews.delete(sessionId)
+    interrupted.delete(sessionId)
     await pending?.cancel(sessionId)
   })
 
@@ -163,11 +185,12 @@ export async function apply(ctx) {
     const snapshot = await ctx.sessionPersistence.stat(sessionId)
     if (snapshot === undefined) {
       // JSONL can omit an unreadable header from stat(). This is not a missing log.
-      if (await ctx.sessionPersistence.hasStoredJsonl?.(sessionId)) throw new Error('UNREADABLE_LOG')
+      if (typeof ctx.sessionPersistence.hasStoredJsonl !== 'function') throw new Error('UNSUPPORTED_SAFE_DELETE')
+      if (await ctx.sessionPersistence.hasStoredJsonl(sessionId) !== false) throw new Error('UNREADABLE_LOG')
       return { logFound: false, sizeBytes: 0, updatedAt: 0, directory: undefined, files: [] }
     }
     const directory = ownedDirectory(sessionId, snapshot)
-    const plan = await generationPlan(directory, snapshot)
+    const plan = await generationPlan(directory, snapshot, interrupted.get(sessionId))
     return { logFound: true, ...plan, directory, header: snapshot.header, formatStatus: snapshot.formatStatus }
   }
 
@@ -203,7 +226,7 @@ export async function apply(ctx) {
       const entry = {
         sessionId, archived: true, inWorkspaces: workspaceTitles.length, workspaceTitles,
         sizeBytes: 0, updatedAt: 0, pending: pending?.has(sessionId) ?? false,
-        deferredFailure: deferredFailures.get(sessionId),
+        deferredFailure: deferredFailures.get(sessionId), pendingWorkspace: pending?.includesWorkspace(sessionId) ?? false,
       }
       try {
         const state = await activity(sessionId)
@@ -243,12 +266,12 @@ export async function apply(ctx) {
     }
     entries.sort((left, right) => right.updatedAt - left.updatedAt)
     return {
-      deletionAvailable: table !== undefined,
+      deletionAvailable: table !== undefined && typeof ctx.sessionPersistence.hasStoredJsonl === 'function',
       deferAvailable: pending !== undefined,
       archiveVerified: true,
       archivedCount: archiveSet.size,
       entries,
-      danglingCount: entries.filter(entry => entry.logFound === false && !entry.live && !entry.problem).length,
+      danglingCount: entries.filter(entry => entry.logFound === false && !entry.live && !entry.problem && !entry.pending).length,
       totalBytes: entries.reduce((sum, entry) => sum + entry.sizeBytes, 0),
     }
   }
@@ -268,13 +291,13 @@ export async function apply(ctx) {
     }
   }
 
-  async function purgeOne(sessionId, { defer, expected, onlyMissing }) {
+  async function purgeOne(sessionId, { defer, expected, onlyMissing, workspaceDigest }) {
     const removed = []
     const fail = (code, message) => ({ ok: false, sessionId, code, message, removed })
     if (!archived(sessionId)) return fail('NOT_ARCHIVED')
     if (pending?.has(sessionId)) return fail('ALREADY_PENDING')
     const table = cacheTable()
-    if (!table) return fail('UNSUPPORTED_SAFE_DELETE')
+    if (!table || typeof ctx.sessionPersistence.hasStoredJsonl !== 'function') return fail('UNSUPPORTED_SAFE_DELETE')
     let state
     try {
       state = await activity(sessionId)
@@ -288,6 +311,7 @@ export async function apply(ctx) {
     const facts = await inspect(sessionId)
     if (onlyMissing && facts.logFound) return fail('SESSION_CHANGED')
     if (expected && facts.identity !== expected) return fail('SESSION_CHANGED')
+    if (workspaceDigest && (!expected || !facts.logFound)) return fail('WORKSPACE_CHANGED')
     if (!archived(sessionId)) return fail('NOT_ARCHIVED')
     if (state.resident && !facts.logFound) return fail('SESSION_RESIDENT')
     if (defer) {
@@ -299,17 +323,25 @@ export async function apply(ctx) {
       if (session) await ctx.sessions.flush(session)
       const confirmed = await inspect(sessionId)
       if (!confirmed.logFound || confirmed.directory !== facts.directory ||
-          confirmed.header.createdAt !== facts.header.createdAt) return fail('SESSION_CHANGED')
+          confirmed.header.createdAt !== facts.header.createdAt ||
+          (expected && confirmed.identity !== expected)) return fail('SESSION_CHANGED')
+      if (workspaceDigest) {
+        try {
+          const plan = await planWorkspace(ctx, sessionId, confirmed)
+          if (plan.digest !== workspaceDigest) return fail('WORKSPACE_CHANGED')
+        } catch (error) { return fail(error.workspaceCode ?? 'WORKSPACE_CHANGED') }
+      }
       const check = await activity(sessionId)
       if (check.live || check.unknown) return fail('SESSION_ACTIVE')
+      if (!check.resident) return fail('SESSION_CHANGED')
       if (!archived(sessionId)) return fail('NOT_ARCHIVED')
-      await pending.add(sessionId, confirmed.identity)
+      await pending.add(sessionId, confirmed.identity, workspaceDigest)
       if (!archived(sessionId)) {
         await pending.cancel(sessionId)
         return fail('NOT_ARCHIVED')
       }
       deferredFailures.delete(sessionId)
-      return { ok: true, sessionId, reason: 'deferred', removed }
+      return { ok: true, sessionId, reason: 'deferred', pendingWorkspace: Boolean(workspaceDigest), removed }
     }
 
     const warnings = []
@@ -336,6 +368,12 @@ export async function apply(ctx) {
             (locked.identity !== facts.identity && (expected || facts.formatStatus !== 'migration-required'))) {
           return fail('SESSION_CHANGED')
         }
+        if (workspaceDigest) {
+          try {
+            const plan = await planWorkspace(ctx, sessionId, locked)
+            if (plan.digest !== workspaceDigest) return fail('WORKSPACE_CHANGED')
+          } catch (error) { return fail(error.workspaceCode ?? 'WORKSPACE_CHANGED') }
+        }
         const check = await activity(sessionId)
         if (check.live) return fail('SESSION_ACTIVE')
         if (check.unknown) return fail('ACTIVITY_UNAVAILABLE')
@@ -347,6 +385,11 @@ export async function apply(ctx) {
           current.deleting = true
           await fs.unlink(file)
           removed.push(file)
+          const paired = locked.sidecars.get(file)
+          if (paired) {
+            if (!interrupted.has(sessionId)) interrupted.set(sessionId, new Map())
+            interrupted.get(sessionId).set(paired.file, paired.physical)
+          }
         }
       } catch (error) {
         return fail('LOG_DELETE_FAILED', String(error))
@@ -365,12 +408,26 @@ export async function apply(ctx) {
     } catch (error) {
       return fail('VERIFY_FAILED', String(error))
     }
+    interrupted.delete(sessionId)
 
     if (warnings.length) return { ok: false, sessionId, code: 'CLEANUP_INCOMPLETE', warnings, removed }
     const finalState = await activity(sessionId)
     if (finalState.live || finalState.resident) return fail('SESSION_CHANGED')
     if (!archived(sessionId)) return fail('NOT_ARCHIVED')
     current.deleting = true
+    let workspaceCleared
+    if (workspaceDigest) {
+      // Nothing in the working tree is touched until log removal is verified.
+      // Keep the archive mark on partial failure so the user can inspect it.
+      try {
+        const plan = await planWorkspace(ctx, sessionId, facts)
+        if (plan.digest !== workspaceDigest) return fail('WORKSPACE_INCOMPLETE')
+        const recheck = await activity(sessionId)
+        if (recheck.live || recheck.resident || recheck.unknown || !archived(sessionId)) return fail('WORKSPACE_INCOMPLETE')
+        await emptyWorkspace(plan, () => archived(sessionId) && !localState(sessionId).resident)
+        workspaceCleared = plan.preview
+      } catch (error) { return fail('WORKSPACE_INCOMPLETE', String(error)) }
+    }
     if (facts.directory !== undefined) {
       try {
         await assertPlainPath(facts.directory)
@@ -420,6 +477,7 @@ export async function apply(ctx) {
       ok: true,
       sessionId,
       reason: facts.logFound ? 'archived' : 'dangling',
+      workspaceCleared,
       removed,
       warnings,
     }
@@ -492,6 +550,42 @@ export async function apply(ctx) {
     }
   }
 
+  const previewHandler = async (request, response, peer) => {
+    const send = admit(request, response, peer)
+    if (!send) return
+    let body
+    try { body = await readJsonBody(request) } catch { return send(400, { ok: false, code: 'INVALID_BODY' }) }
+    const id = body?.sessionId
+    if (typeof id !== 'string' || !SAFE_SESSION_ID.test(id) || typeof body.restart !== 'boolean') {
+      return send(400, { ok: false, code: 'INVALID_BODY' })
+    }
+    const run = async () => {
+      const refuse = code => send(409, { ok: false, code })
+      previews.delete(id)
+      try {
+        if (!archived(id) || pending?.has(id)) return refuse('SESSION_CHANGED')
+        if (!cacheTable() || typeof ctx.sessionPersistence.hasStoredJsonl !== 'function') return refuse('UNSUPPORTED_SAFE_DELETE')
+        const state = await activity(id)
+        if (state.live || state.unknown || state.resident !== body.restart) return refuse('SESSION_CHANGED')
+        if (body.restart && !pending) return refuse('DEFER_UNAVAILABLE')
+        const session = ctx.sessions.get(id)
+        if (session) await ctx.sessions.flush(session)
+        const facts = await inspect(id)
+        const { preview, digest } = await planWorkspace(ctx, id, facts)
+        if (!archived(id) || peer.signal?.aborted || response.destroyed) return refuse('SESSION_CHANGED')
+        const now = Date.now()
+        for (const [key, record] of previews) if (record.expires <= now) previews.delete(key)
+        const token = randomUUID()
+        previews.set(id, { token, expires: now + PREVIEW_LIFETIME, name: preview.name,
+          restart: body.restart, expected: facts.identity, workspaceDigest: digest })
+        send(200, { ok: true, preview, token })
+      } catch (error) { refuse(error.workspaceCode ?? 'WORKSPACE_UNVERIFIED') }
+    }
+    const operation = queue.then(run)
+    queue = operation.catch(() => {})
+    await operation
+  }
+
   const mutationHandler = (cancel) => async (request, response, peer) => {
     const send = admit(request, response, peer)
     if (send === undefined) return
@@ -523,7 +617,10 @@ export async function apply(ctx) {
     }
     const ids = new Set(requested)
     const { restartIds = [], missingIds = [] } = body
-    if ([restartIds, missingIds].some(list => !Array.isArray(list) || list.some(id => !ids.has(id)))) {
+    if ([restartIds, missingIds].some(list => !Array.isArray(list) || list.some(id => !ids.has(id))) ||
+        restartIds.some(id => missingIds.includes(id)) ||
+        (body.workspace !== undefined && (cancel || requested.length !== 1 || missingIds.length ||
+          typeof body.workspace?.token !== 'string' || typeof body.workspace?.name !== 'string'))) {
       send(400, { ok: false, code: 'INVALID_BODY' })
       return
     }
@@ -541,8 +638,19 @@ export async function apply(ctx) {
             results.push({ ok: false, sessionId, code: 'CANCEL_FAILED' })
           }
         } else {
+          let consent
+          if (body.workspace !== undefined) {
+            consent = previews.get(sessionId)
+            previews.delete(sessionId)
+            if (!consent || consent.expires <= Date.now() || consent.token !== body.workspace.token ||
+                consent.name !== body.workspace.name || consent.restart !== restartIds.includes(sessionId)) {
+              results.push({ ok: false, sessionId, code: 'WORKSPACE_CONFIRMATION_REQUIRED' })
+              continue
+            }
+          }
           results.push(await attempt(sessionId, {
             defer: restartIds.includes(sessionId), onlyMissing: missingIds.includes(sessionId),
+            expected: consent?.expected, workspaceDigest: consent?.workspaceDigest,
           }))
         }
       }
@@ -554,12 +662,15 @@ export async function apply(ctx) {
   }
 
   if (pending) {
-    queue = pending.consume(async (id, expected) => {
-      const result = await attempt(id, { expected })
+    queue = pending.consume(async (id, expected, workspaceDigest) => {
+      const result = await attempt(id, { expected, workspaceDigest })
       if (!result.ok && result.code !== 'NOT_ARCHIVED') {
         deferredFailures.set(id, result.code)
         ctx.logger.warn(`purge-archived: restart deletion skipped for ${id} (${result.code})`)
       }
+    }, (id, error) => {
+      deferredFailures.set(id, 'CANCEL_FAILED')
+      ctx.logger.warn(`purge-archived: could not consume request for ${id}: ${String(error)}`)
     }).catch(error => {
       ctx.logger.warn(`purge-archived: could not consume restart requests: ${String(error)}`)
     })
@@ -568,6 +679,7 @@ export async function apply(ctx) {
 
   for (const [path, handler] of [
     [ROUTE_SCAN, scanHandler], [ROUTE_DELETE, mutationHandler(false)], [ROUTE_CANCEL, mutationHandler(true)],
+    [ROUTE_PREVIEW, previewHandler],
   ]) {
     ctx.effect(() => ctx.webServer.register({ kind: 'exact', auth: 'required', path, handler }), path)
   }

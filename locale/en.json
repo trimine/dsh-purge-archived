@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Clean up archived chats",
-    "description": "Safely delete archived conversations: remove cold logs now or defer idle loaded sessions to the next full Host restart; changed logs are skipped and pending requests can be cancelled beforehand."
+    "description": "Delete archived chats now or on the next full restart. Files are kept by default. For a single chat, preview and separately confirm emptying a dedicated workspace folder. Undo pending requests before restarting."
   }
 }

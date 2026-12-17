@@ -15,13 +15,19 @@ const OTHER = 'session-bbbbbbbb-1111-2222-3333-444444444444'
  * home or user conversation is touched.
  */
 async function fixture(t, options = {}) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'purge-regress-'))
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'purge-regress-'))
   t.after(async () => {
     assert.ok(path.basename(root).startsWith('purge-regress-'))
     await fs.rm(root, { recursive: true, force: true })
   })
   const directory = path.join(root, 'project', ID)
   await fs.mkdir(directory, { recursive: true })
+  const work = path.join(root, 'work')
+  if (options.workspace) {
+    await fs.mkdir(path.join(work, 'sub'), { recursive: true })
+    await fs.writeFile(path.join(work, 'sub', 'example.txt'), 'example')
+    await fs.writeFile(path.join(work, '.hidden'), 'file')
+  }
   const log = path.join(directory, 'session.v4.jsonl.zstd')
   const lock = path.join(directory, 'session.lock')
   if (!options.missingLog) {
@@ -48,7 +54,7 @@ async function fixture(t, options = {}) {
       return undefined
     }
     return {
-      header: { id, version: 4, createdAt: 1, isSeeded: false },
+      header: { id, version: 4, createdAt: 1, isSeeded: false, cwd: options.cwd ?? (options.workspace ? work : undefined) },
       formatStatus: 'current',
       revision: 'r1',
       sizeBytes: 11,
@@ -73,7 +79,10 @@ async function fixture(t, options = {}) {
       backend: { get: () => ({ kv: { open: async () => ({
         loadAll: async () => ({ tables: { requests: Object.fromEntries(records) } }),
         putRecord: async (_, id, value) => records.set(id, value),
-        deleteRecord: async (_, id) => records.delete(id),
+        deleteRecord: async (_, id) => {
+          if (options.failConsume === id) throw new Error('storage offline')
+          records.delete(id)
+        },
         close: async () => {},
       }) } }) },
     },
@@ -93,12 +102,14 @@ async function fixture(t, options = {}) {
         {
           id: 'ws-1',
           title: 'workspace',
-          sessionIds: options.members ?? [],
+          path: options.workspacePath ?? work,
+          sessionIds: options.members ?? (options.workspace ? [ID] : []),
           detachSession: async (id) => {
             if (options.fail === 'workspace') throw new Error('workspace unavailable')
             calls.detach.push(id)
           },
         },
+        ...(options.otherWorkspaces ?? []),
       ],
       unarchiveSession: async (id) => {
         calls.unarchive += 1
@@ -113,6 +124,7 @@ async function fixture(t, options = {}) {
     },
     sessionPersistence: {
       stat,
+      list: async () => options.snapshots ?? [],
       hasStoredJsonl: async () => options.unreadable ?? false,
       open: async (id, access) => {
         calls.open += 1
@@ -192,6 +204,7 @@ async function fixture(t, options = {}) {
   return {
     request,
     directory,
+    work,
     log,
     lock,
     archived,
@@ -597,10 +610,10 @@ test('unknown activity or agent status fails closed', async t => {
   }
 })
 
-test('owner Peer, same origin and JSON are required on all three routes', async t => {
+test('owner Peer, same origin and JSON are required on all routes', async t => {
   const options = { role: 'guest' }
   const f = await fixture(t, options)
-  for (const route of ['scan', 'delete', 'cancel']) {
+  for (const route of ['scan', 'delete', 'cancel', 'workspace-preview']) {
     options.role = 'guest'
     options.headers = {}
     assert.equal((await f.request(route)).status, 403)
@@ -618,4 +631,186 @@ test('notification errors do not suggest repeating an already committed purge', 
   const [result] = (await f.request()).results
   assert.ok(result.ok && result.warnings.length === 1)
   assert.equal(f.archived.size, 0)
+})
+
+const previewWork = (f, restart = false) => f.request('workspace-preview', { sessionId: ID, restart })
+const confirmWork = (f, plan, restart = false) => f.request('delete', {
+  sessionId: ID, workspace: { token: plan.token, name: plan.preview.name }, restartIds: restart ? [ID] : [],
+})
+
+test('preview is read-only and ordinary deletion preserves all workspace files', async t => {
+  const f = await fixture(t, { workspace: true })
+  const plan = await previewWork(f)
+  assert.deepEqual(plan.preview, { path: f.work, name: 'work', files: 2, directories: 1, bytes: 11, git: false })
+  assert.equal(f.calls.open, 0)
+  assert.ok(await exists(f.log))
+  assert.equal((await f.request()).ok, true)
+  assert.deepEqual((await fs.readdir(f.work)).sort(), ['.hidden', 'sub'])
+})
+
+test('a separate confirmation clears the reviewed tree including hidden files and keeps its root', async t => {
+  const f = await fixture(t, { workspace: true })
+  await fs.mkdir(path.join(f.work, '.git'))
+  const plan = await previewWork(f)
+  assert.equal(plan.preview.git, true)
+  const outcome = await confirmWork(f, plan)
+  assert.equal(outcome.ok, true, JSON.stringify(outcome))
+  assert.deepEqual(outcome.results[0].workspaceCleared, plan.preview)
+  assert.deepEqual(await fs.readdir(f.work), [])
+  assert.equal(await exists(f.log), false)
+  assert.ok(await exists(f.lock))
+  assert.equal(f.archived.size, 0)
+})
+
+test('the server never accepts a path as confirmation or a workspace request for a batch', async t => {
+  const f = await fixture(t, { workspace: true })
+  const plan = await previewWork(f)
+  const workspace = { name: 'work', token: plan.token }
+  for (const body of [
+    { sessionId: ID, workspace: { path: f.work } }, { sessionIds: [ID, OTHER], workspace },
+    { sessionId: ID, missingIds: [ID], workspace }, { sessionId: ID, workspace: null },
+  ]) assert.equal((await f.request('delete', body)).status, 400)
+  const wrong = await f.request('delete', { sessionId: ID, workspace: { ...workspace, name: 'another' } })
+  assert.equal(wrong.results[0].code, 'WORKSPACE_CONFIRMATION_REQUIRED')
+  assert.equal((await confirmWork(f, plan)).ok, false, 'consent is single-use')
+  assert.equal(f.calls.open, 0)
+  assert.ok(await exists(f.log) && await exists(path.join(f.work, '.hidden')))
+})
+
+for (const change of ['file edited', 'file added', 'workspace shared', 'path changed', 'log changed', 'unarchived', 'lock held', 'stale preview']) {
+  test(`workspace confirmation stops before removing data when ${change}`, async t => {
+    const options = { workspace: true }
+    const f = await fixture(t, options)
+    const plan = await previewWork(f)
+    if (change === 'file edited') await fs.appendFile(path.join(f.work, '.hidden'), 'more')
+    if (change === 'file added') await fs.writeFile(path.join(f.work, 'new'), 'new')
+    if (change === 'workspace shared') options.members = [ID, OTHER]
+    if (change === 'path changed') options.workspacePath = f.directory
+    if (change === 'log changed') await fs.appendFile(f.log, 'log')
+    if (change === 'unarchived') await f.ctx.workspaceRegistry.unarchiveSession(ID)
+    if (change === 'lock held') options.owned = true
+    if (change === 'stale preview') await previewWork(f)
+    const result = await confirmWork(f, plan)
+    assert.equal(result.ok, false)
+    assert.ok(await exists(f.log) && f.cache.has(ID) && await exists(path.join(f.work, '.hidden')))
+  })
+}
+
+for (const reason of ['no ownership', 'home', 'drive root', 'nested project', 'detached session', 'hard link', 'junction', 'missing log', 'active']) {
+  test(`workspace preview refuses ${reason}`, async t => {
+    const options = { workspace: true, missingLog: reason === 'missing log' }
+    const f = await fixture(t, options)
+    if (reason === 'no ownership') options.members = []
+    if (reason === 'home') options.cwd = options.workspacePath = os.homedir()
+    if (reason === 'drive root') options.cwd = options.workspacePath = path.parse(f.work).root
+    if (reason === 'nested project') options.otherWorkspaces = [{ sessionIds: [], path: path.join(f.work, 'sub') }]
+    if (reason === 'detached session') options.snapshots = [{ header: { id: OTHER, cwd: f.work } }]
+    if (reason === 'hard link') await fs.link(f.log, path.join(f.work, 'duplicate'))
+    const link = path.join(f.work, 'alias')
+    if (reason === 'junction') await fs.symlink(f.directory, link, process.platform === 'win32' ? 'junction' : 'dir')
+    if (reason === 'active') options.activity = () => [{ kind: 'job' }]
+    try {
+      const res = await previewWork(f)
+      assert.equal(res.status, 409)
+      assert.equal(res.token, undefined)
+      assert.equal(f.calls.open, 0)
+      assert.ok(f.archived.has(ID) && await exists(path.join(f.work, '.hidden')))
+    } finally {
+      if (reason === 'junction') {
+        if (process.platform === 'win32') await fs.rmdir(link)
+        else await fs.unlink(link)
+      }
+    }
+  })
+}
+
+for (const mode of ['restart', 'changed before restart', 'undo', 'unarchive', 'corrupt request']) {
+  test(`workspace confirmation for loaded chat handles ${mode}`, async t => {
+    const options = { workspace: true, attached: true, status: 'idle' }
+    const f = await fixture(t, options)
+    const plan = await previewWork(f, true)
+    assert.equal((await confirmWork(f, plan, true)).ok, true)
+    assert.equal((await f.request('scan', {})).entries[0].pendingWorkspace, true)
+    assert.ok(await exists(f.log) && await exists(path.join(f.work, '.hidden')))
+    assert.equal(JSON.stringify(f.records.get(ID)).includes(f.work), false)
+    if (mode === 'undo') await f.request('cancel', { sessionId: ID })
+    if (mode === 'unarchive') await f.ctx.workspaceRegistry.unarchiveSession(ID)
+    if (mode === 'changed before restart') await fs.writeFile(path.join(f.work, 'new'), 'keep')
+    if (mode === 'corrupt request') f.records.get(ID).workspaceDigest = 'invalid'
+    options.attached = false
+    options.status = undefined
+    await f.reload(true)
+    assert.equal(f.records.size, 0)
+    assert.equal(await exists(f.log), mode !== 'restart')
+    assert.equal(await exists(path.join(f.work, '.hidden')), mode !== 'restart')
+    if (mode === 'changed before restart') assert.ok(await exists(path.join(f.work, 'new')))
+  })
+}
+
+test('workspace is untouched if the log reappears after close', async t => {
+  const f = await fixture(t, { workspace: true, resurrectOnClose: true })
+  const result = await confirmWork(f, await previewWork(f))
+  assert.equal(result.results[0].code, 'LOG_STILL_PRESENT')
+  assert.ok(await exists(path.join(f.work, '.hidden')) && f.archived.has(ID))
+})
+
+test('failure to consume one stored request does not stop unrelated restart requests', async t => {
+  const options = { status: 'idle' }
+  const f = await fixture(t, options)
+  await defer(f)
+  const record = f.records.get(ID)
+  f.records.clear()
+  f.records.set(OTHER, { ...record })
+  f.records.set(ID, record)
+  options.failConsume = OTHER
+  options.status = undefined
+  await f.reload(true)
+  assert.deepEqual([...f.records.keys()], [OTHER])
+  assert.equal(await exists(f.log), false)
+})
+
+test('unavailable JSONL existence probe disables deletion, including missing entries', async t => {
+  const f = await fixture(t, { missingLog: true })
+  delete f.ctx.sessionPersistence.hasStoredJsonl
+  const scan = await f.request('scan', {})
+  assert.equal(scan.deletionAvailable, false)
+  assert.equal(scan.danglingCount, 0)
+  assert.equal((await f.request()).results[0].code, 'UNSUPPORTED_SAFE_DELETE')
+  assert.ok(f.archived.has(ID))
+})
+
+for (const changed of [false, true]) {
+  test(`retry after interrupted log removal only recognizes the original sidecar (changed=${changed})`, async t => {
+    const f = await fixture(t)
+    const old = path.join(f.directory, 'session.v3.jsonl.zstd')
+    const metadata = path.join(f.directory, '._session.v3.jsonl.zstd')
+    await fs.writeFile(old, 'older')
+    await fs.writeFile(metadata, 'preserve')
+    const unlink = fs.unlink
+    const mocked = t.mock.method(fs, 'unlink', async file => {
+      if (file === f.log) throw new Error('busy')
+      return unlink(file)
+    })
+    try {
+      assert.equal((await f.request()).results[0].code, 'LOG_DELETE_FAILED')
+    } finally { mocked.mock.restore() }
+    assert.equal(await exists(old), false)
+    if (changed) await fs.appendFile(metadata, 'changed')
+    assert.equal(Boolean((await f.request('scan', {})).entries[0].problem), changed)
+    assert.equal((await f.request()).ok, !changed)
+    assert.equal(await exists(f.log), changed)
+    assert.equal(await exists(metadata), true)
+  })
+}
+
+test('expired workspace confirmation cannot delete the chat or its files', async t => {
+  const f = await fixture(t, { workspace: true })
+  const plan = await previewWork(f)
+  const now = Date.now()
+  const clock = t.mock.method(Date, 'now', () => now + 301000)
+  try {
+    const result = await confirmWork(f, plan)
+    assert.equal(result.results[0].code, 'WORKSPACE_CONFIRMATION_REQUIRED')
+  } finally { clock.mock.restore() }
+  assert.ok(await exists(f.log) && await exists(path.join(f.work, '.hidden')))
 })

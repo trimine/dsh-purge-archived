@@ -4,7 +4,7 @@
 import { strict as assert } from 'node:assert'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, rm, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, realpath, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -18,7 +18,7 @@ const { buildSessionHeader } = installed('dsh-session')
 const id = () => `session-${randomUUID()}`
 const prefix = 'dsh-purge-integration-'
 
-async function host(root, phase, [idle, cold, keep], compression) {
+async function host(root, phase, [idle, cold, keep, project], compression) {
   const ctx = new Context()
   const routes = new Map()
   function mount(name, config) {
@@ -59,8 +59,13 @@ async function host(root, phase, [idle, cold, keep], compression) {
     ctx.provide('schedule', {})
     const persistence = ctx.sessionPersistence
     const registry = ctx.workspaceRegistry
-    const workspace = await registry.create(root, 'temporary')
-    const makeHeader = sessionId => buildSessionHeader(sessionId, { cwd: root })
+    const regular = path.join(root, 'regular')
+    if (phase === 'create') await mkdir(regular)
+    const workspace = await registry.create(regular, 'temporary')
+    const dedicated = path.join(root, 'dedicated')
+    if (phase === 'create') await mkdir(dedicated)
+    const projectWorkspace = await registry.create(dedicated, 'dedicated')
+    const makeHeader = sessionId => buildSessionHeader(sessionId, { cwd: regular })
     if (phase === 'create') {
       for (const sessionId of [cold, keep]) {
         const writer = await persistence.create(makeHeader(sessionId))
@@ -85,8 +90,27 @@ async function host(root, phase, [idle, cold, keep], compression) {
         await writeFile(finder, 'finder')
         await writeFile(sidecar, 'sidecar')
         await ctx.plugin(plugin).await()
+        const projectData = await ctx.sessionData.create(buildSessionHeader(project, { cwd: dedicated }))
+        const projectSession = ctx.sessions.prepare(projectData, { mode: 'create' })
+        await projectData.flush()
+        const exitProject = ctx.sessions.enter(projectSession)
+        ctx.sessions.announce(projectSession)
+        try {
+          await projectWorkspace.attachSession(project)
+          await registry.archiveSession(project)
+          await writeFile(path.join(dedicated, 'example.txt'), 'temporary')
+          const preview = await request('workspace-preview', { sessionId: project, restart: true })
+          assert.equal(preview.preview.files, 1)
+          const queued = await request('delete', { sessionIds: [project], restartIds: [project],
+            workspace: { token: preview.token, name: 'dedicated' } })
+          assert.equal(queued.results[0].pendingWorkspace, true, JSON.stringify(queued))
+          assert.equal(await readFile(path.join(dedicated, 'example.txt'), 'utf8'), 'temporary')
+        } finally {
+          await projectData.close()
+          exitProject()
+        }
         const scan = await request('scan')
-        assert.equal(scan.entries.length, 2)
+        assert.equal(scan.entries.length, 3)
         assert.equal(scan.entries.find(entry => entry.sessionId === cold).problem, undefined)
         const row = scan.entries.find(entry => entry.sessionId === idle)
         assert.equal(row.live, false)
@@ -100,14 +124,14 @@ async function host(root, phase, [idle, cold, keep], compression) {
         assert.equal(await readFile(sidecar, 'utf8'), 'sidecar')
         const idleLog = (await persistence.stat(idle)).location.path
         await writeFile(path.join(path.dirname(idleLog), 'desktop.ini'), 'explorer')
-        assert.equal((await request('scan')).entries[0].pending, true)
+        assert.ok((await request('scan')).entries.every(row => row.pending))
       } finally {
         await data.close()
         leave()
         detach()
       }
     } else {
-      assert.deepEqual([...registry.archivedSessionIds], [idle])
+      assert.deepEqual(new Set(registry.archivedSessionIds), new Set([idle, project]))
       const idleLog = (await persistence.stat(idle)).location.path
       await ctx.plugin(plugin).await()
       const scan = await request('scan')
@@ -117,6 +141,9 @@ async function host(root, phase, [idle, cold, keep], compression) {
       assert.equal(ctx.storageDomain.get('session_projcache').table('sessions').get(idle), undefined)
       assert.deepEqual([...registry.archivedSessionIds], [])
       assert.deepEqual([...workspace.sessionIds], [keep])
+      assert.deepEqual(await readdir(dedicated), [])
+      assert.equal(await persistence.stat(project), undefined)
+      assert.deepEqual([...projectWorkspace.sessionIds], [])
     }
     assert.ok(await persistence.stat(keep))
     console.log(`${compression} ${phase}: passed`)
@@ -130,7 +157,7 @@ if (process.argv.length === 2) {
   console.log(`DSH ${installed('dsh/package.json').version}, Node ${process.version}`)
   for (const compression of ['zstd', 'none']) {
     const root = await mkdtemp(path.join(temp, prefix))
-    const ids = [id(), id(), id()]
+    const ids = [id(), id(), id(), id()]
     try {
       for (const phase of ['create', 'restart']) {
         const child = spawnSync(process.execPath, [import.meta.filename, root, phase, compression, ...ids], {

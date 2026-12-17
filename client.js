@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
     const ROUTE_DELETE = '/dsh-purge-archived/delete'
     const ROUTE_SCAN = '/dsh-purge-archived/scan'
     const ROUTE_CANCEL = '/dsh-purge-archived/cancel'
+    const ROUTE_PREVIEW = '/dsh-purge-archived/workspace-preview'
     const PANEL_ID = 'purge-archived'
 
     const DICT = {
@@ -26,8 +27,7 @@ window.__ModuleLoader__.load({
         menuItem: 'Delete permanently…',
         panelLabel: 'Clean up archived chats',
         pageTitle: 'Clean up archived conversations',
-        pageIntro:
-          'Archived conversations keep their stored log on disk until removed here. Deleting one takes the storage writer lock, removes the log files, then clears the archive mark, workspace membership and projection cache. This is local cleanup, not a cloud operation.',
+        pageIntro: 'Deleting an archived chat removes its local log and records. Workspace files are kept unless you select a single chat and separately confirm clearing its folder.',
         summary: '{archived} archived · {dangling} without a stored log · {size} on disk',
         refresh: 'Refresh',
         selectAll: 'Select all',
@@ -78,7 +78,26 @@ window.__ModuleLoader__.load({
         restartHint: 'DSH keeps idle conversations open. You can mark them for deletion on the next full restart and undo the request here before quitting.',
         restartPlan: 'Delete now: {now}. Delete on next DSH startup: {later}. You can undo pending deletions on the cleanup page before quitting. Changed logs are skipped. Requests expire in 7 days.',
         restartConfirm: 'Delete on restart',
-        mixedConfirm: 'Delete {now} now, {later} on restart',
+        mixedConfirm: 'Confirm deletion',
+        mixedBody: 'Delete {now} logs now and {later} on restart. Remove records only for {missing} chats without logs.',
+        clearWork: 'Also empty the workspace folder',
+        workHint: 'Includes hidden files and files that predate this chat. Review the folder before confirming.',
+        workReview: 'Review files', workChecking: 'Checking folder…', workBack: 'Back',
+        workTitle: 'Empty the entire workspace folder?',
+        workScope: '{files} files and {dirs} subfolders · {size}',
+        workNow: 'The chat and all contents of this folder will be permanently deleted. The folder itself will remain.',
+        workLater: 'On the next full restart, delete the chat and everything in this folder. Changes cancel the request. You can undo it before quitting.',
+        workGit: 'This includes .git and may erase local history and unpushed commits.',
+        workType: 'Type “{name}” to confirm', workConfirm: 'Delete chat and files', workDefer: 'Delete both on restart',
+        workDone: 'Chat deleted and workspace folder emptied.', workPending: 'Chat and files pending deletion',
+        workShared: 'Another chat or workspace uses this folder. Only the chat can be removed.',
+        workProtected: 'This folder is protected. Only the chat can be removed.',
+        workUnsafe: 'The folder contains a link, a mount or an unsupported entry. Its contents were kept.',
+        workUnverified: 'Could not verify a dedicated workspace for this chat. Its files will be kept.',
+        workChanged: 'The preview expired or the folder changed. Review the folder again.',
+        workLarge: 'Folder exceeds the preview limit of 20,000 entries or 64 levels. Its contents were kept.',
+        workPartial: 'The chat log was deleted. Folder cleanup stopped and some files may remain. Check the folder before cleaning up the missing-log entry.',
+        retryReview: 'Close this dialog and review the refreshed list before trying again.',
         resultCounts: 'Deleted: {now}. Pending restart: {later}. Unconfirmed or failed: {failed}.',
         resultUndo: 'Only pending requests can be undone. Open Clean up archived chats before quitting DSH to cancel them.',
         resultRefresh: 'Some displays may be out of date. Refresh the page.',
@@ -118,8 +137,7 @@ window.__ModuleLoader__.load({
         menuItem: '永久删除…',
         panelLabel: '清理已归档对话',
         pageTitle: '清理已归档对话',
-        pageIntro:
-          '归档只做标记，日志仍留在磁盘上。在这里删除会先取得存储写入锁，删除日志文件，再清除归档标记、工作区成员记录与投影缓存。这是本地清理，不涉及云端。',
+        pageIntro: '删除归档对话会移除本地日志和登记记录。默认保留工作区文件。单独选择一个对话后，可另行确认清空对应的工作区文件夹。',
         summary: '已归档 {archived} 个 · 无日志的无效条目 {dangling} 个 · 占用 {size}',
         refresh: '刷新',
         selectAll: '全选',
@@ -170,7 +188,26 @@ window.__ModuleLoader__.load({
         restartHint: 'DSH 仍加载着部分空闲对话。可选择在下次完整重启时删除，退出前可在这里撤销。',
         restartPlan: '立即删除 {now} 个，下次启动 DSH 时删除 {later} 个。退出前可在清理面板撤销待删除项。日志有变化会跳过，请求 7 天后过期。',
         restartConfirm: '下次启动时删除',
-        mixedConfirm: '立即删除 {now} 个，重启时删除 {later} 个',
+        mixedConfirm: '确认删除',
+        mixedBody: '立即删除 {now} 份日志，重启时删除 {later} 份日志。另有 {missing} 个无日志条目，仅清理登记记录。',
+        clearWork: '同时清空工作区文件夹',
+        workHint: '包括隐藏文件和对话开始前已有的文件。下一步可核对范围。',
+        workReview: '核对文件范围', workChecking: '正在核对目录…', workBack: '上一步',
+        workTitle: '确认清空整个工作区文件夹？',
+        workScope: '{files} 个文件，{dirs} 个子文件夹 · {size}',
+        workNow: '将永久删除该对话和以下文件夹内的全部内容，仅保留文件夹本身。',
+        workLater: '下次完整重启时，将删除对话和以下文件夹内的全部内容。文件有变化会跳过，退出前可以撤销。',
+        workGit: '包含 .git，可能丢失本地版本历史和未推送的提交。',
+        workType: '输入文件夹名“{name}”以确认', workConfirm: '删除对话并清空文件', workDefer: '重启时删除对话和文件',
+        workDone: '已删除对话并清空工作区文件夹。', workPending: '对话和文件待重启删除',
+        workShared: '其他对话或工作区也在使用该目录。只能删除对话。',
+        workProtected: '该目录受保护。只能删除对话。',
+        workUnsafe: '目录中含有链接、挂载点或不支持的条目。已保留文件。',
+        workUnverified: '无法确认此对话独占一个工作区，将保留工作区文件。',
+        workChanged: '预览已过期或文件夹有变化，请重新核对。',
+        workLarge: '目录超过 2 万个条目或 64 层的预览上限，已保留文件。',
+        workPartial: '对话日志已删除，清空文件夹时中断，部分文件可能仍在。请先检查目录，再清理无日志条目。',
+        retryReview: '请关闭弹窗，核对刷新后的列表再操作。',
         resultCounts: '已删除 {now} 个，待重启删除 {later} 个，失败或未确认 {failed} 个。',
         resultUndo: '只有待重启删除的请求可以撤销。请在退出 DSH 前到「清理已归档对话」中操作。',
         resultRefresh: '部分界面可能还未更新，请刷新页面。',
@@ -219,23 +256,50 @@ window.__ModuleLoader__.load({
 .dsh-pa-menu-item:hover { background: var(--dsw-alias-bg-layer-2); }
 .dsh-pa-menu-item:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
 .dsh-pa-backdrop {
-  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent); pointer-events: auto;
+  position: fixed; inset: 0; z-index: 1000; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center; pointer-events: auto;
+  padding: max(24px, var(--dsh-frame-overlay-top, 24px)) 24px;
+}
+.dsh-pa-backdrop::before {
+  content: ''; position: absolute; inset: var(--dsh-frame-chrome-top, 0px) 0 0;
+  background: var(--dsw-alias-bg-mask-1, color-mix(in srgb, var(--dsw-alias-bg-base) 55%, transparent));
+  backdrop-filter: var(--dsw-mask-blur, none); pointer-events: none;
 }
 .dsh-pa-dialog {
-  box-sizing: border-box; width: min(460px, calc(100vw - 48px)); padding: 20px;
-  border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px;
-  background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary);
-  box-shadow: 0 18px 48px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent);
-  max-height: calc(100dvh - 32px); overflow: auto; overflow-wrap: anywhere;
-  font-size: 13px; line-height: 20px;
+  position: relative; display: flex; flex-direction: column; min-width: 0;
+  box-sizing: border-box; width: min(440px, 100%); max-height: 100%; overflow: auto;
+  overscroll-behavior: contain; overflow-wrap: anywhere; border-radius: var(--dsw-radius-panel, 16px);
+  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-elevation-prominent, 0 0 0 1px var(--dsw-alias-border-l2));
+  font-size: 14px; line-height: 22px; outline: none;
 }
-.dsh-pa-title { margin: 0 0 10px; font-size: 15px; font-weight: 600; line-height: 22px; }
+.dsh-pa-content { padding: 22px 24px 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dsh-pa-title { margin: 0 0 12px; font-size: 16px; font-weight: 500; line-height: 24px; }
 .dsh-pa-body { margin: 0 0 8px; }
-.dsh-pa-hint { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.dsh-pa-hint { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
 .dsh-pa-error { margin: 8px 0; overflow-wrap: anywhere; color: var(--dsw-alias-state-error-primary); }
 .dsh-pa-notice { margin: 8px 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
-.dsh-pa-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.dsh-pa-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 20px 24px 24px; }
+.dsh-pa-actions button {
+  box-sizing: border-box; min-height: 36px; min-width: 72px; padding: 6px 14px; border-radius: var(--dsw-radius-md, 8px);
+  border: 1px solid var(--dsw-alias-border-l2); font: inherit; line-height: 22px; white-space: normal;
+  background: transparent; color: var(--dsw-alias-label-primary); cursor: pointer;
+}
+.dsh-pa-actions .dsh-pa-danger { border-color: transparent; color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, currentColor 10%, transparent); font-weight: 500; }
+.dsh-pa-actions button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 15%, transparent); }
+.dsh-pa-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.dsh-pa-dialog :is(input, button):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsh-pa-work { display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; padding: 14px 0 2px; border-top: 1px solid var(--dsw-alias-border-l1); cursor: pointer; }
+.dsh-pa-work input { flex: none; margin: 4px 0 0; }
+.dsh-pa-work .dsh-pa-hint { display: block; margin-top: 2px; }
+.dsh-pa-scope { border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 8px; padding: 12px; margin: 14px 0; }
+.dsh-pa-scope code { display: block; white-space: pre-wrap; font-size: 13px; user-select: text; margin-bottom: 4px; }
+.dsh-pa-name { display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; margin: 6px 0 4px; font: inherit; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; color: inherit; background: var(--dsw-alias-bg-layer-1); }
+@media (max-width: 440px) {
+  .dsh-pa-backdrop { padding-inline: 12px; }
+  .dsh-pa-actions { flex-direction: column-reverse; padding: 16px; }
+  .dsh-pa-content { padding: 18px 16px 0; }
+}
 .dsh-pa-btn { font: inherit; font-size: 13px; }
 .dsh-pa-page { height: 100%; overflow: auto; box-sizing: border-box; padding: 28px 24px 40px; }
 .dsh-pa-page-inner { max-width: 900px; margin: 0 auto; }
@@ -418,8 +482,16 @@ window.__ModuleLoader__.load({
     }
 
     /** Map one Host result code onto localized copy. */
+    const workspaceErrors = new Map([
+      ['WORKSPACE_SHARED', 'workShared'], ['WORKSPACE_PROTECTED', 'workProtected'],
+      ['WORKSPACE_UNSAFE_ENTRY', 'workUnsafe'], ['WORKSPACE_UNVERIFIED', 'workUnverified'],
+      ['WORKSPACE_TOO_LARGE', 'workLarge'], ['WORKSPACE_CHANGED', 'workChanged'],
+      ['WORKSPACE_CONFIRMATION_REQUIRED', 'workChanged'], ['WORKSPACE_INCOMPLETE', 'workPartial'],
+      ['CANCEL_FAILED', 'errCancel'],
+    ])
     function describeFailure(result, t) {
       const code = result?.code
+      if (workspaceErrors.has(code)) return translate(t, workspaceErrors.get(code))
       if (code === 'UNSUPPORTED_SAFE_DELETE') return translate(t, 'errUnsafeDelete')
       if (code === 'NOT_ARCHIVED') return translate(t, 'errNotArchived')
       if (code === 'INVALID_SESSION_ID') return translate(t, 'errInvalidId')
@@ -477,15 +549,17 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function requestPurge(sessionIds, signal, rows = []) {
+    function requestPurge(sessionIds, signal, rows = [], workspace) {
       if (!sessionIds.length || sessionIds.length > MAX_BATCH) {
         return Promise.resolve({ ok: false, code: 'INVALID_BATCH' })
       }
-      const selected = rows.filter(row => sessionIds.includes(row.sessionId))
+      const ids = new Set(sessionIds)
+      const selected = rows.filter(row => ids.has(row.sessionId))
       const restartIds = selected.filter(row => row.resident).map(row => row.sessionId)
       const missingIds = selected.filter(row => row.logFound === false).map(row => row.sessionId)
       return postJson(ROUTE_DELETE, {
         sessionIds, ...(restartIds.length && { restartIds }), ...(missingIds.length && { missingIds }),
+        ...(workspace && { workspace }),
       }, signal)
     }
 
@@ -500,7 +574,8 @@ window.__ModuleLoader__.load({
 
     function retryIds(ids, outcome) {
       if (!Array.isArray(outcome.results)) return ids
-      return ids.filter((id) => !outcome.results.some((result) => result?.sessionId === id && result.ok === true))
+      const completed = new Set(outcome.results.filter(result => result?.ok === true).map(result => result.sessionId))
+      return ids.filter(id => !completed.has(id))
     }
 
     function selectableRow(row, data) {
@@ -510,7 +585,7 @@ window.__ModuleLoader__.load({
 
     function stateLabel(row) {
       if (row.problem) return copy('problem')
-      if (row.pending) return copy('pending')
+      if (row.pending) return copy(row.pendingWorkspace ? 'workPending' : 'pending')
       if (row.live) return row.activity?.map(kind => copy(kind)).join(' · ') || copy('live')
       return row.resident ? copy('resident') : copy('inactive')
     }
@@ -619,12 +694,17 @@ window.__ModuleLoader__.load({
       const dialogRef = React.useRef(null)
       const controllerRef = React.useRef(null)
       const [progress, setProgress] = React.useState(null)
+      const [work, setWork] = React.useState(null)
+      const [typedName, setTypedName] = React.useState('')
+      const nameRef = React.useRef(null)
       useLocale()
 
       React.useEffect(() => {
         if (request === null) return undefined
         setError(null)
         setProgress(null)
+        setWork(null)
+        setTypedName('')
         setBusy(false)
         const focusTimer = setTimeout(() => cancelRef.current?.focus(), 0)
         const onKeyDown = (event) => {
@@ -635,7 +715,7 @@ window.__ModuleLoader__.load({
           } else if (event.key === 'Tab') {
             const dialog = dialogRef.current
             if (!dialog) return
-            const buttons = [...dialog.querySelectorAll('button:not(:disabled), [tabindex="0"]')]
+            const buttons = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex="0"]')]
             const first = buttons[0] ?? dialog
             const last = buttons[buttons.length - 1] ?? dialog
             if (!dialog.contains(document.activeElement) || !buttons.length ||
@@ -662,6 +742,10 @@ window.__ModuleLoader__.load({
         }
       }, [request])
 
+      React.useEffect(() => {
+        if (work?.preview) nameRef.current?.focus()
+      }, [work?.preview])
+
       if (request === null) return null
 
       const previous = progress?.request === request ? progress : null
@@ -670,20 +754,45 @@ window.__ModuleLoader__.load({
       const many = count > 1
       const rows = (request.rows ?? []).filter(row => ids.includes(row.sessionId))
       const later = rows.filter(row => row.resident).length
+      const missing = rows.filter(row => row.logFound === false).length
       const singleTitle = rows[0]?.title || request.title || ids[0] || translate(t, 'untitled')
       const blocked = request.preparing || request.blocked
+      const canClear = !blocked && !previous && request.ids.length === 1 && rows[0]?.logFound === true &&
+        rows[0].inWorkspaces === 1 && Boolean(rows[0].header?.cwd)
+      const clearWork = canClear && work?.request === request
+      const preview = clearWork ? work.preview : null
+      const reviewing = clearWork && !preview
+      const switchWork = enabled => {
+        if (store.busy) return
+        setWork(enabled ? { request } : null)
+        setTypedName('')
+        setError(null)
+      }
       const close = () => {
         if (store.busy) return
         setPending(null)
       }
 
       const confirm = async () => {
-        if (store.busy || blocked || store.pending !== request) return
+        if (store.busy || blocked || store.pending !== request || (preview && typedName !== preview.name)) return
         store.busy = true
         setBusy(true)
         setError(null)
         const controller = new AbortController()
         controllerRef.current = controller
+        if (reviewing) {
+          const plan = await postJson(ROUTE_PREVIEW, { sessionId: ids[0], restart: later === 1 }, controller.signal)
+          if (controller.signal.aborted || store.pending !== request) return
+          store.busy = false
+          setBusy(false)
+          if (!plan.ok || !plan.token || !plan.preview?.name || !plan.preview.path) {
+            setError(describeFailure(plan.ok ? { code: 'WORKSPACE_UNVERIFIED' } : plan, t))
+          } else {
+            setWork({ request, preview: plan.preview, token: plan.token })
+            setTypedName('')
+          }
+          return
+        }
         // A menu can open before the management page has scanned capabilities.
         const capability = store.deletionAvailable === undefined
           ? await requestScan(controller.signal)
@@ -692,7 +801,7 @@ window.__ModuleLoader__.load({
           ? { ok: false, code: 'UNSUPPORTED_SAFE_DELETE' }
           : capability && capability.ok !== true
             ? capability
-            : await requestPurge(ids, controller.signal, rows)
+            : await requestPurge(ids, controller.signal, rows, preview ? { token: work.token, name: typedName } : undefined)
         if (controller.signal.aborted || store.pending !== request) return
         store.busy = false
         const retry = retryIds(ids, outcome)
@@ -701,41 +810,53 @@ window.__ModuleLoader__.load({
         const deferred = (previous?.deferred ?? 0) + successes.filter(row => row.reason === 'deferred').length
         const refresh = previous?.refresh || successes.some(row => row.warnings?.length)
         const summary = [
+          successes.some(row => row.workspaceCleared) ? translate(t, 'workDone') : '',
+          successes.some(row => row.pendingWorkspace) ? translate(t, 'workPending') : '',
           translate(t, 'resultCounts', { now: request.ids.length - retry.length - deferred, later: deferred, failed: retry.length }),
           deferred ? translate(t, 'resultUndo') : '', refresh ? translate(t, 'resultRefresh') : '',
         ].filter(Boolean).join(' ')
         setProgress({ request, retry, deferred, refresh, summary })
         if (retry.length === 0) {
           setBusy(false)
-          if (deferred || refresh) {
+          if (deferred || refresh || preview) {
             store.pending = { ...request, blocked: summary }
           } else setPending(null)
           bumpVersion()
           return
         }
         setBusy(false)
-        bumpVersion()
         const failed = Array.isArray(outcome.results)
           ? outcome.results.filter((result) => result && ids.includes(result.sessionId) && result.ok !== true)
           : []
+        const uncertain = ['NETWORK', 'TIMEOUT', 'ABORTED', 'INVALID_RESPONSE'].includes(outcome.code) ||
+          (Array.isArray(outcome.results) && failed.length < retry.length)
+        if (preview || uncertain || failed.some(row => ['SESSION_CHANGED', 'CLEANUP_INCOMPLETE', 'VERIFY_FAILED', 'NOT_ARCHIVED'].includes(row.code))) {
+          const detail = uncertain ? translate(t, 'errNetwork') : describeFailure(failed[0] ?? outcome, t)
+          store.pending = { ...request, blocked: `${summary} ${detail} ${translate(t, 'retryReview')}` }
+          bumpVersion()
+          return
+        }
+        bumpVersion()
         if (failed.length > 0) {
           const first = describeFailure(failed[0], t)
           setError(
             failed.length > 1 ? translate(t, 'errMore', { detail: first, count: failed.length - 1 }) : first,
           )
-        } else if (['NETWORK', 'TIMEOUT', 'ABORTED'].includes(outcome.code)) {
-          setError(translate(t, 'errNetwork'))
         } else {
           setError(describeFailure(outcome, t))
         }
       }
 
-      const title = blocked ? translate(t, 'panelLabel') : many
+      const title = blocked ? translate(t, 'panelLabel') : preview ? translate(t, 'workTitle') : many
         ? translate(t, 'titleMany', { count })
         : translate(t, 'title')
       let body
       if (request.preparing) body = translate(t, 'loading')
       else if (request.blocked) body = request.blocked
+      else if (preview) body = translate(t, later ? 'workLater' : 'workNow')
+      else if (many && missing > 0 && missing < count) {
+        body = translate(t, 'mixedBody', { now: count - later - missing, later, missing })
+      }
       else if (rows.length && rows.every(row => row.logFound === false)) {
         body = many
           ? translate(t, 'bodyManyDangling', { count })
@@ -746,29 +867,11 @@ window.__ModuleLoader__.load({
           : translate(t, 'body', { title: singleTitle })
       }
 
-      // Inline styles on the buttons: a host button rule must never be able to
-      // paint the destructive action white-on-white.
-      const neutralStyle = {
-        height: 30,
-        padding: '0 14px',
-        borderRadius: 8,
-        cursor: busy ? 'default' : 'pointer',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        background: 'transparent',
-        color: 'var(--dsw-alias-label-primary)',
-        opacity: busy ? 0.55 : 1,
-      }
-      const dangerStyle = {
-        height: 30,
-        padding: '0 14px',
-        borderRadius: 8,
-        cursor: busy ? 'default' : 'pointer',
-        border: '1px solid var(--dsw-alias-state-error-primary)',
-        background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent)',
-        color: 'var(--dsw-alias-state-error-primary)',
-        fontWeight: 600,
-        opacity: busy ? 0.55 : 1,
-      }
+      const action = busy ? (reviewing ? 'workChecking' : 'working')
+        : preview ? (later ? 'workDefer' : 'workConfirm')
+        : reviewing ? 'workReview'
+        : later > 0 ? (later === count ? 'restartConfirm' : 'mixedConfirm')
+        : many ? 'confirmMany' : 'confirm'
 
       return h(
         React.Fragment,
@@ -794,15 +897,35 @@ window.__ModuleLoader__.load({
               'aria-busy': busy,
               'aria-modal': 'true',
               'aria-labelledby': 'dsh-pa-dialog-title',
+              'aria-describedby': 'dsh-pa-dialog-description',
             },
-            h('h2', { className: 'dsh-pa-title', id: 'dsh-pa-dialog-title' }, title),
-            h('p', { className: 'dsh-pa-body', 'aria-live': 'polite' }, body),
-            !blocked && later > 0 ? h('p', { className: 'dsh-pa-notice' },
-              translate(t, 'restartPlan', { now: count - later, later })) : null,
-            blocked ? null : h('p', { className: 'dsh-pa-hint' }, translate(t, 'hint')),
-            !blocked && previous ? h('p', { className: 'dsh-pa-notice', role: 'status' }, previous.summary) : null,
-            busy || request.preparing ? h('progress', { 'aria-label': translate(t, busy ? 'working' : 'loading') }) : null,
-            error === null ? null : h('p', { className: 'dsh-pa-error', role: 'alert' }, error),
+            h('div', { className: 'dsh-pa-content' },
+              h('h2', { className: 'dsh-pa-title', id: 'dsh-pa-dialog-title' }, title),
+              h('p', { className: 'dsh-pa-body', id: 'dsh-pa-dialog-description', 'aria-live': 'polite' }, body),
+              !blocked && !preview && later > 0 ? h('p', { className: 'dsh-pa-notice' },
+                translate(t, missing ? 'pendingHint' : 'restartPlan', { now: count - later, later })) : null,
+              blocked || preview ? null : h('p', { className: 'dsh-pa-hint' }, translate(t, 'hint')),
+              canClear && !preview ? h('label', { className: 'dsh-pa-work' },
+                h('input', { type: 'checkbox', checked: clearWork, className: 'dsh-pa-check', disabled: busy,
+                  onChange: event => switchWork(event.target.checked) }),
+                h('span', null, translate(t, 'clearWork'), h('span', { className: 'dsh-pa-hint' }, translate(t, 'workHint'))),
+              ) : null,
+              preview ? h(React.Fragment, null,
+                h('div', { className: 'dsh-pa-scope' },
+                  h('code', { dir: 'ltr' }, preview.path),
+                  h('span', { className: 'dsh-pa-hint' }, translate(t, 'workScope', {
+                    files: preview.files, dirs: preview.directories, size: preview.bytes ? formatBytes(preview.bytes) : '0 B',
+                  })),
+                ),
+                preview.git ? h('p', { role: 'alert', className: 'dsh-pa-error' }, translate(t, 'workGit')) : null,
+                h('label', null, translate(t, 'workType', { name: preview.name }),
+                  h('input', { type: 'text', className: 'dsh-pa-name', ref: nameRef, autoComplete: 'off',
+                    spellCheck: false, disabled: busy, value: typedName, onChange: event => setTypedName(event.target.value) })),
+              ) : null,
+              !blocked && previous ? h('p', { className: 'dsh-pa-notice', role: 'status' }, previous.summary) : null,
+              busy || request.preparing ? h('progress', { 'aria-label': translate(t, busy ? action : 'loading') }) : null,
+              error === null ? null : h('p', { className: 'dsh-pa-error', role: 'alert' }, error),
+            ),
             h(
               'div',
               { className: 'dsh-pa-actions' },
@@ -811,28 +934,20 @@ window.__ModuleLoader__.load({
                 {
                   type: 'button',
                   ref: cancelRef,
-                  className: 'dsh-pa-btn',
-                  style: neutralStyle,
                   disabled: busy,
-                  onClick: close,
+                  onClick: preview ? () => switchWork(true) : close,
                 },
-                request.blocked ? translate(t, 'close') : translate(t, 'cancel'),
+                translate(t, request.blocked ? 'close' : preview ? 'workBack' : 'cancel'),
               ),
               blocked ? null : h(
                 'button',
                 {
                   type: 'button',
-                  className: 'dsh-pa-btn',
-                  style: dangerStyle,
-                  disabled: busy,
+                  className: reviewing ? undefined : 'dsh-pa-danger',
+                  disabled: busy || Boolean(preview && typedName !== preview.name),
                   onClick: confirm,
                 },
-                busy
-                  ? translate(t, 'working')
-                  : later > 0 ? translate(t, later === count ? 'restartConfirm' : 'mixedConfirm', { now: count - later, later })
-                  : many
-                    ? translate(t, 'confirmMany', { count })
-                    : translate(t, 'confirm'),
+                translate(t, action, { count }),
               ),
             ),
           ),

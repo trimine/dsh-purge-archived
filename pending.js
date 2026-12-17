@@ -47,25 +47,31 @@ export async function openPending(ctx) {
 
   return {
     has: id => records.has(id),
-    add(id, identity) {
+    includesWorkspace: id => Boolean(records.get(id)?.workspaceDigest),
+    add(id, identity, workspaceDigest) {
       return serialize(async () => {
-        const record = { host: HOST, identity, confirmedAt: Date.now() }
+        const record = { host: HOST, identity, confirmedAt: Date.now(), ...(workspaceDigest && { workspaceDigest }) }
         await unit.putRecord(TABLE, id, record)
         records.set(id, record)
       })
     },
     cancel,
-    async consume(run) {
+    async consume(run, failed) {
       for (const [id, record] of records) {
         const age = Date.now() - record?.confirmedAt
         const valid = typeof record?.host === 'string' && /^\d+:\d+(?:\.\d+)?$/.test(record.host) &&
           typeof record.identity === 'string' && /^[a-f0-9]{64}$/.test(record.identity) &&
+          (record.workspaceDigest === undefined || (typeof record.workspaceDigest === 'string' && /^[a-f0-9]{64}$/.test(record.workspaceDigest))) &&
           Number.isSafeInteger(record.confirmedAt) && age >= 0 && age <= MAX_AGE
         if (valid && record.host === HOST) continue
         // Consume durably before starting. A failure or interruption must not
         // cause another deletion attempt on a later, unrelated startup.
-        await cancel(id)
-        if (valid) await run(id, record.identity)
+        try {
+          await cancel(id)
+          if (valid) await run(id, record.identity, record.workspaceDigest)
+        } catch (error) {
+          failed(id, error)
+        }
       }
     },
     async close() {

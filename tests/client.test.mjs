@@ -36,8 +36,12 @@ function harness(fetchImpl = async () => ({ ok: true, json: async () => ({ ok: t
     expose: value => { api = value },
   }
   vm.runInNewContext(source.replace(/    return \{\r?\n      inject:/, '    expose({ postJson, requestPurge, retryIds, copy, setPending, store, PurgeDialog, PurgePage, CopyButton, prepareMenu, describeFailure, selectableRow, stateLabel });\n    return {\n      inject:'), sandbox)
-  plugin.apply({ locale, effect: () => {}, slots: { inject: () => {} } })
-  return { api, effects, handlers, timers, state, document, render: (component, props = {}) => { cursor = 0; return component(props) } }
+  const slots = new Map()
+  plugin.apply({ locale, effect: () => {}, slots: {
+    inject: (_name, register) => register(),
+    register: (options, component) => slots.set(options.name, { options, component }),
+  } })
+  return { api, slots, effects, handlers, timers, state, document, render: (component, props = {}) => { cursor = 0; return component(props) } }
 }
 const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)]
 
@@ -250,7 +254,9 @@ test('a mixed batch reports both results and retains successful counts across pa
   h.api.setPending({ ids: ['a', 'b', 'c'], rows: [archivedRow('a'), archivedRow('b', { resident: true }), archivedRow('c', { logFound: false })] })
   const render = () => nodes(h.render(h.api.PurgeDialog))
   const confirm = () => render().filter(node => node.type === 'button').at(-1).props.onClick()
-  assert.ok(render().some(node => node.children.includes('立即删除 2 个，重启时删除 1 个')))
+  assert.ok(render().some(node => node.children.includes('立即删除 1 份日志，重启时删除 1 份日志。另有 1 个无日志条目，仅清理登记记录。')))
+  assert.ok(render().some(node => node.children.includes('确认删除')))
+  assert.ok(!render().some(node => node.type === 'input'))
   await confirm()
   assert.deepEqual(calls[0], { sessionIds: ['a', 'b', 'c'], restartIds: ['b'], missingIds: ['c'] })
   assert.match(render().find(node => node.props.role === 'status').children[0], /已删除 1 个，待重启删除 1 个，失败或未确认 1 个/)
@@ -272,4 +278,97 @@ test('pending rows offer undo without sending a deletion request', async () => {
   assert.equal(page.find(node => node.type === 'input').props.disabled, true)
   await page.find(node => node.children.includes('撤销')).props.onClick()
   assert.deepEqual(calls[1], ['/dsh-purge-archived/cancel', { sessionId: 'x' }])
+})
+
+test('rc.3 slots pair the panel with main and expose a menu action only for archived rows', async () => {
+  const h = harness(async () => response(pageData([archivedRow('x')])))
+  assert.equal(h.slots.get('sidebar.panellist').options.id, h.slots.get('main').options.key)
+  assert.equal(h.slots.get('main').component, h.api.PurgePage)
+  assert.equal(h.slots.get('shell.overlay').component, h.api.PurgeDialog)
+  const menu = h.slots.get('sidebar.workspaces.session.menu.item').component
+  let open = true
+  const props = { useWorkspaces: selector => selector({ archivedSessionIds: ['x'] }),
+    useMenuOpenState: () => [open, value => { open = value }] }
+  assert.equal(h.render(menu, { ...props, sessionId: 'other' }), null)
+  const item = nodes(h.render(menu, { ...props, sessionId: 'x' })).find(n => n.props.role === 'menuitem')
+  item.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(open, false)
+  assert.equal(h.api.store.pending.rows[0].sessionId, 'x')
+})
+
+const workRow = archivedRow('x', { inWorkspaces: 1, header: { cwd: 'C:\\work' } })
+const review = { ok: true, token: 'one-use', preview: {
+  path: 'C:\\work', name: 'work', files: 4, directories: 1, bytes: 10, git: true,
+} }
+function workDialog(calls, outcome, row = workRow) {
+  const h = harness(async (url, options) => {
+    calls.push([url, JSON.parse(options.body)])
+    return response(url.endsWith('/workspace-preview') ? review : outcome)
+  })
+  h.api.store.deletionAvailable = true
+  h.api.setPending({ ids: ['x'], rows: [row] })
+  const render = () => nodes(h.render(h.api.PurgeDialog))
+  const input = () => render().find(n => n.type === 'input')
+  const buttons = () => render().filter(n => n.type === 'button')
+  const confirm = () => buttons().at(-1).props.onClick()
+  const change = value => input().props.onChange({ target: { checked: value, value } })
+  return { h, render, buttons, input, confirm, change }
+}
+
+test('workspace cleanup defaults off and never applies to an unregistered or missing chat', async () => {
+  const calls = []
+  const d = workDialog(calls, { ok: true, results: [{ sessionId: 'x', ok: true }] })
+  assert.equal(d.input().props.checked, false)
+  await d.confirm()
+  assert.deepEqual(calls, [['/dsh-purge-archived/delete', { sessionIds: ['x'] }]])
+  for (const patch of [{ inWorkspaces: 0 }, { logFound: false }, { header: undefined }]) {
+    assert.equal(workDialog([], {}, { ...workRow, ...patch }).input(), undefined)
+  }
+})
+
+test('back and cancel discard the file preview without a delete request', async () => {
+  const calls = []
+  const d = workDialog(calls)
+  d.change(true)
+  await d.confirm()
+  assert.ok(d.render().some(n => n.children.includes(review.preview.path)))
+  assert.ok(d.render().some(n => n.props.role === 'alert' && n.children[0].includes('.git')))
+  d.change('work')
+  d.buttons()[0].props.onClick()
+  assert.equal(d.input().props.type, 'checkbox')
+  d.buttons()[0].props.onClick()
+  assert.equal(d.h.api.store.pending, null)
+  assert.deepEqual(calls, [['/dsh-purge-archived/workspace-preview', { sessionId: 'x', restart: false }]])
+})
+
+for (const resident of [false, true]) {
+  test(`workspace deletion requires an exact typed name and an explicit second action (resident=${resident})`, async () => {
+    const calls = []
+    const result = resident ? { reason: 'deferred', pendingWorkspace: true } : { reason: 'archived', workspaceCleared: review.preview }
+    const d = workDialog(calls, { ok: true, results: [{ sessionId: 'x', ok: true, ...result }] }, { ...workRow, resident })
+    d.change(true)
+    await d.confirm()
+    assert.equal(d.buttons().at(-1).props.disabled, true)
+    d.change('work ')
+    await d.confirm()
+    assert.equal(calls.length, 1)
+    d.change('work')
+    assert.equal(d.buttons().at(-1).props.disabled, false)
+    await d.confirm()
+    assert.deepEqual(calls[1], ['/dsh-purge-archived/delete', { sessionIds: ['x'], ...(resident && { restartIds: ['x'] }),
+      workspace: { name: 'work', token: 'one-use' } }])
+    assert.equal(d.buttons().length, 1)
+    assert.match(d.h.api.store.pending.blocked, resident ? /对话和文件待重启删除/ : /已删除对话并清空/)
+  })
+}
+
+test('an uncertain or changed result cannot be resubmitted from the stale dialog', async () => {
+  for (const outcome of [{ ok: false, code: 'TIMEOUT' }, { ok: false, results: [{ sessionId: 'x', ok: false, code: 'SESSION_CHANGED' }] }]) {
+    const calls = []
+    const d = workDialog(calls, outcome)
+    await d.confirm()
+    assert.equal(d.buttons().length, 1)
+    assert.match(d.h.api.store.pending.blocked, /核对刷新后的列表/)
+  }
 })
