@@ -280,7 +280,7 @@ test('pending rows offer undo without sending a deletion request', async () => {
   assert.deepEqual(calls[1], ['/dsh-purge-archived/cancel', { sessionId: 'x' }])
 })
 
-test('rc.3 slots pair the panel with main and expose a menu action only for archived rows', async () => {
+test('slots pair the panel with main and expose a menu action only for archived rows', async () => {
   const h = harness(async () => response(pageData([archivedRow('x')])))
   assert.equal(h.slots.get('sidebar.panellist').options.id, h.slots.get('main').options.key)
   assert.equal(h.slots.get('main').component, h.api.PurgePage)
@@ -297,14 +297,14 @@ test('rc.3 slots pair the panel with main and expose a menu action only for arch
   assert.equal(h.api.store.pending.rows[0].sessionId, 'x')
 })
 
-const workRow = archivedRow('x', { inWorkspaces: 1, header: { cwd: 'C:\\work' } })
+const workRow = archivedRow('x', { inWorkspaces: 1, workspaceMemberCount: 1, header: { cwd: 'C:\\work' } })
 const review = { ok: true, token: 'one-use', preview: {
   path: 'C:\\work', name: 'work', files: 4, directories: 1, bytes: 10, git: true,
 } }
-function workDialog(calls, outcome, row = workRow) {
+function workDialog(calls, outcome, row = workRow, plan = review) {
   const h = harness(async (url, options) => {
     calls.push([url, JSON.parse(options.body)])
-    return response(url.endsWith('/workspace-preview') ? review : outcome)
+    return response(url.endsWith('/workspace-preview') ? plan : outcome)
   })
   h.api.store.deletionAvailable = true
   h.api.setPending({ ids: ['x'], rows: [row] })
@@ -316,13 +316,49 @@ function workDialog(calls, outcome, row = workRow) {
   return { h, render, buttons, input, confirm, change }
 }
 
+test('history review is accessible without archives; confirmation sends only the review token', async () => {
+  const calls = []
+  const h = harness(async (url, options) => {
+    const body = JSON.parse(options.body)
+    calls.push([url, body])
+    if (url.endsWith('/scan')) return response(pageData([]))
+    if (body.action === 'preview') return response({ ok: true, skipped: 0, search: 'ready', token: 'ticket',
+      rows: [{ id: 'gone', cache: true, pin: false, workspaces: 1 }] })
+    return response({ ok: true, cleaned: 1, skipped: 0, failed: 0, search: 'synced' })
+  })
+  h.render(h.api.PurgePage)
+  h.effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  const check = nodes(h.render(h.api.PurgePage)).find(n => n.children.includes('检查已删除对话残留'))
+  assert.equal(check.props.disabled, false)
+  await check.props.onClick()
+  assert.equal(calls.length, 2)
+  h.state.length = 0
+  const tree = nodes(h.render(h.api.PurgeDialog))
+  assert.ok(tree.some(n => n.children.includes('gone')))
+  assert.ok(!tree.some(n => n.type === 'input'))
+  await tree.find(n => n.children.includes('清理已核对的残留')).props.onClick()
+  assert.deepEqual(calls.slice(1), [['/dsh-purge-archived/history', { action: 'preview' }],
+    ['/dsh-purge-archived/history', { action: 'clean', token: 'ticket' }]])
+  assert.match(h.api.store.pending.blocked, /已清理 1 条.*已同步/)
+  assert.equal(nodes(h.render(h.api.PurgeDialog)).filter(n => n.type === 'button').length, 1)
+})
+
+test('index failure after a successful deletion only offers to close', async () => {
+  const d = workDialog([], { ok: true, search: 'failed', results: [{ ok: true, sessionId: 'x', reason: 'archived' }] })
+  await d.confirm()
+  assert.match(d.h.api.store.pending.blocked, /已删除 1 个.*搜索索引未能同步/)
+  assert.equal(d.buttons().length, 1)
+})
+
 test('workspace cleanup defaults off and never applies to an unregistered or missing chat', async () => {
   const calls = []
   const d = workDialog(calls, { ok: true, results: [{ sessionId: 'x', ok: true }] })
   assert.equal(d.input().props.checked, false)
   await d.confirm()
   assert.deepEqual(calls, [['/dsh-purge-archived/delete', { sessionIds: ['x'] }]])
-  for (const patch of [{ inWorkspaces: 0 }, { logFound: false }, { header: undefined }]) {
+  for (const patch of [{ inWorkspaces: 0 }, { logFound: false }, { header: undefined },
+    { workspaceMemberCount: 2 }, { workspaceMemberCount: undefined }]) {
     assert.equal(workDialog([], {}, { ...workRow, ...patch }).input(), undefined)
   }
 })
@@ -362,6 +398,38 @@ for (const resident of [false, true]) {
     assert.match(d.h.api.store.pending.blocked, resident ? /对话和文件待重启删除/ : /已删除对话并清空/)
   })
 }
+
+for (const resident of [false, true]) {
+  test(`remove workspace is opt-in, reviewed and bound to the last chat (resident=${resident})`, async () => {
+    const calls = []
+    const plan = { ...review, preview: { ...review.preview, removeWorkspace: true } }
+    const result = resident ? { reason: 'deferred', pendingRemoval: true } : { workspaceRemoved: true }
+    const d = workDialog(calls, { ok: true, results: [{ sessionId: 'x', ok: true, ...result }] }, { ...workRow, resident }, plan)
+    d.change(true)
+    const remove = d.render().filter(n => n.type === 'input')[1]
+    assert.equal(remove.props.checked, false)
+    remove.props.onChange({ target: { checked: true } })
+    await d.confirm()
+    assert.equal(calls[0][1].removeWorkspace, true)
+    assert.ok(d.render().some(n => n.children.includes('删除整个工作区和全部文件？')))
+    assert.equal(d.buttons().at(-1).props.disabled, true)
+    d.change('work')
+    await d.confirm()
+    assert.deepEqual(calls[1][1].workspace, { token: 'one-use', name: 'work', removeWorkspace: true })
+    assert.match(d.h.api.store.pending.blocked, resident ? /整个工作区待重启删除/ : /移除工作区登记/)
+  })
+}
+
+test('the dialog refuses a preview for the wrong scope', async () => {
+  const calls = []
+  const d = workDialog(calls)
+  d.change(true)
+  d.render().filter(n => n.type === 'input')[1].props.onChange({ target: { checked: true } })
+  await d.confirm()
+  assert.ok(d.render().some(n => n.props.role === 'alert'))
+  assert.ok(!d.render().some(n => n.props.type === 'text'))
+  assert.equal(calls.length, 1)
+})
 
 test('an uncertain or changed result cannot be resubmitted from the stale dialog', async () => {
   for (const outcome of [{ ok: false, code: 'TIMEOUT' }, { ok: false, results: [{ sessionId: 'x', ok: false, code: 'SESSION_CHANGED' }] }]) {

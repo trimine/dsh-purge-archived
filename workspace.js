@@ -46,15 +46,38 @@ function protect(root, logDirectory) {
       contains(root, logDirectory) || contains(logDirectory, root)) refuse('WORKSPACE_PROTECTED')
 }
 
-function verifyMembership(ctx, sessionId, workspaceId, root) {
-  const list = ctx.workspaceRegistry.list()
-  const matches = list.filter(ws => ws.sessionIds.includes(sessionId))
-  const ws = matches[0]
-  if (matches.length !== 1 || !workspaceId || ws.id !== workspaceId || ws.path !== root) {
+// 0.3 registers a path. 0.4 registers an environment; membership alone is
+// no longer evidence of a directory and even secondary resources can overlap.
+function directories(registry, workspace) {
+  const id = workspace.defaultEnvironmentId
+  const store = registry.environments
+  if (id === undefined && store === undefined) {
+    if (typeof workspace.path !== 'string' || !path.isAbsolute(workspace.path)) refuse('WORKSPACE_UNVERIFIED')
+    return [workspace.path]
+  }
+  const environment = id && store?.get(id)
+  if (!environment || environment.id !== id || !Array.isArray(environment.resources) ||
+      !environment.resources.length || environment.resources.some(resource =>
+        resource?.kind !== 'dir' || typeof resource.path !== 'string' || !path.isAbsolute(resource.path))) {
     refuse('WORKSPACE_UNVERIFIED')
   }
-  if (ws.sessionIds.length !== 1 || list.some(other => other !== ws &&
-      (contains(root, other.path) || contains(other.path, root)))) refuse('WORKSPACE_SHARED')
+  const paths = environment.resources.map(resource => resource.path)
+  if (store.mainDirectory(id) !== paths[0]) refuse('WORKSPACE_UNVERIFIED')
+  return paths
+}
+
+function workspaceTarget(registry, sessionId) {
+  const list = registry.list()
+  const matches = list.filter(ws => ws.sessionIds.includes(sessionId))
+  const ws = matches[0]
+  if (matches.length !== 1 || !ws.id) refuse('WORKSPACE_UNVERIFIED')
+  if (ws.sessionIds.length !== 1) refuse('WORKSPACE_SHARED')
+  const paths = directories(registry, ws)
+  if (paths.length !== 1) refuse('WORKSPACE_MULTIPLE_DIRECTORIES')
+  const [root] = paths
+  if (list.some(other => other !== ws && directories(registry, other).some(dir =>
+    contains(root, dir) || contains(dir, root)))) refuse('WORKSPACE_SHARED')
+  return { id: ws.id, environmentId: ws.defaultEnvironmentId, root }
 }
 
 function identity(info, directory) {
@@ -71,30 +94,44 @@ async function inspectNode(file, device) {
   return info
 }
 
-export async function planWorkspace(ctx, sessionId, facts) {
-  const workspace = ctx.workspaceRegistry.list().find(ws => ws.sessionIds.includes(sessionId))
-  const root = workspace?.path
+export async function planWorkspace(ctx, sessionId, facts, removeWorkspace = false) {
+  const registry = ctx.workspaceRegistry
+  const { id, environmentId, root } = workspaceTarget(registry, sessionId)
   const cwd = facts.header?.cwd
   if (!root || !cwd || !path.isAbsolute(cwd) || !facts.directory || path.resolve(cwd) !== root) {
     refuse('WORKSPACE_UNVERIFIED')
   }
   protect(root, facts.directory)
-  const guard = () => verifyMembership(ctx, sessionId, workspace.id, root)
-  guard()
+  if (removeWorkspace && (typeof registry.delete !== 'function' || typeof registry.get !== 'function')) {
+    refuse('WORKSPACE_UNVERIFIED')
+  }
+  const guard = () => {
+    const current = workspaceTarget(registry, sessionId)
+    if (current.id !== id || current.root !== root || current.environmentId !== environmentId ||
+        (removeWorkspace && registry.get(id)?.id !== id)) refuse('WORKSPACE_CHANGED')
+  }
   await assertPlainPath(root)
   const base = await inspectNode(root)
   if (!base.isDirectory() || await fs.realpath(root) !== root) refuse('WORKSPACE_UNVERIFIED')
   // Detached sessions and subagents can still share this tree without a visible row.
-  for (const { header, location } of await ctx.sessionPersistence.list()) {
-    if (location?.path && contains(root, location.path)) refuse('WORKSPACE_PROTECTED')
-    if (header.id !== sessionId && header.cwd && path.isAbsolute(header.cwd) && contains(root, header.cwd)) {
-      refuse('WORKSPACE_SHARED')
+  async function checkUsers() {
+    for (const { header, location } of await ctx.sessionPersistence.list()) {
+      if (location?.path && contains(root, location.path)) refuse('WORKSPACE_PROTECTED')
+      if (header.id !== sessionId && header.cwd && path.isAbsolute(header.cwd) && contains(root, header.cwd)) {
+        refuse('WORKSPACE_SHARED')
+      }
     }
   }
+  await checkUsers()
   const hash = createHash('sha256')
-  hash.update(JSON.stringify([sessionId, workspace.id, root]))
+  // Keep 1.3's 0.3 empty-only fingerprint. Never reinterpret one as consent
+  // to remove a root, deregister a workspace, or operate on a new environment.
+  hash.update(JSON.stringify([sessionId, id, root]))
+  if (environmentId) hash.update(JSON.stringify(['environment', environmentId]))
+  if (removeWorkspace) hash.update('remove-workspace')
   const entries = []
   const preview = { path: root, name: path.basename(root), files: 0, directories: 0, bytes: 0, git: false }
+  if (removeWorkspace) preview.removeWorkspace = true
   async function visit(file, info, depth) {
     const directory = info.isDirectory()
     const key = identity(info, directory)
@@ -124,7 +161,7 @@ export async function planWorkspace(ctx, sessionId, facts) {
   }
   await visit(root, base, 0)
   guard()
-  return { preview, digest: hash.digest('hex'), guard, base, entries }
+  return { preview, digest: hash.digest('hex'), guard, checkUsers, base, entries, registry, id }
 }
 
 // Post-order and non-recursive by design. A newly arrived file is never part
@@ -134,19 +171,38 @@ export async function emptyWorkspace(plan, canContinue) {
   async function checkRoot() {
     await assertPlainPath(root)
     const now = await inspectNode(root, base.dev)
-    if (!now.isDirectory() || now.ino !== base.ino) refuse('WORKSPACE_CHANGED')
+    if (!now.isDirectory() || now.ino !== base.ino || await fs.realpath(root) !== root) refuse('WORKSPACE_CHANGED')
   }
+  function checkConsent() {
+    if (!canContinue()) refuse('WORKSPACE_CHANGED')
+    guard()
+  }
+  await plan.checkUsers()
   await checkRoot()
+  checkConsent()
   for (const { file, directory, key } of entries) {
     await assertPlainPath(file)
     if (await fs.realpath(file) !== file) refuse('WORKSPACE_CHANGED')
     const now = await inspectNode(file, base.dev)
     if (now.isDirectory() !== directory || identity(now, directory) !== key) refuse('WORKSPACE_CHANGED')
-    if (!canContinue()) refuse('WORKSPACE_CHANGED')
-    guard()
+    checkConsent()
     if (directory) await fs.rmdir(file)
     else await fs.unlink(file)
   }
+  await plan.checkUsers()
   await checkRoot()
   if ((await fs.readdir(root)).length) refuse('WORKSPACE_CHANGED')
+  checkConsent()
+  if (!plan.preview.removeWorkspace) return
+
+  // Never use a recursive remove: even a late, unreviewed file must survive.
+  // Delete the registration last, by its original stable id, not by path/title.
+  await fs.rmdir(root)
+  try {
+    checkConsent()
+    if (await plan.registry.delete(plan.id) !== true || plan.registry.get(plan.id) !== undefined ||
+        plan.registry.list().some(ws => ws.id === plan.id)) refuse('WORKSPACE_REGISTRY_INCOMPLETE')
+  } catch {
+    refuse('WORKSPACE_REGISTRY_INCOMPLETE')
+  }
 }

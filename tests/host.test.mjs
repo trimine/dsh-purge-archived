@@ -42,6 +42,7 @@ async function fixture(t, options = {}) {
   const listeners = new Map()
   const cleanups = []
   const records = new Map()
+  let registered = true
   let logExistsAtClose = null
   let closeCount = 0
 
@@ -94,19 +95,30 @@ async function fixture(t, options = {}) {
       },
     },
     workspaceRegistry: {
+      get pinnedSessionIds() { return options.pins ?? [] },
+      unpinSession: async id => { options.pins = options.pins.filter(pin => pin !== id) },
       get archivedSessionIds() {
         if (options.archiveFailure) throw new Error('offline')
         return [...archived]
       },
-      list: () => [
+      get: id => ctx.workspaceRegistry.list().find(ws => ws.id === id),
+      delete: async id => {
+        assert.equal(id, 'ws-1')
+        assert.equal(await exists(work), false)
+        if (options.fail === 'registry') throw new Error('registry offline')
+        registered = false
+        return true
+      },
+      list: () => !registered ? (options.otherWorkspaces ?? []) : [
         {
           id: 'ws-1',
           title: 'workspace',
-          path: options.workspacePath ?? work,
+          ...(options.environment ? { defaultEnvironmentId: options.environment } : { path: options.workspacePath ?? work }),
           sessionIds: options.members ?? (options.workspace ? [ID] : []),
           detachSession: async (id) => {
             if (options.fail === 'workspace') throw new Error('workspace unavailable')
             calls.detach.push(id)
+            if (options.members) options.members = options.members.filter(member => member !== id)
           },
         },
         ...(options.otherWorkspaces ?? []),
@@ -157,6 +169,7 @@ async function fixture(t, options = {}) {
         name === 'session_projcache'
           ? {
               table: (table) => ({
+                keys: () => cache.keys(),
                 get: (id) => cache.get(id),
                 delete: async (id) => {
                   if (options.fail === 'cache') throw new Error('cache unavailable')
@@ -613,7 +626,7 @@ test('unknown activity or agent status fails closed', async t => {
 test('owner Peer, same origin and JSON are required on all routes', async t => {
   const options = { role: 'guest' }
   const f = await fixture(t, options)
-  for (const route of ['scan', 'delete', 'cancel', 'workspace-preview']) {
+  for (const route of ['scan', 'delete', 'cancel', 'workspace-preview', 'history']) {
     options.role = 'guest'
     options.headers = {}
     assert.equal((await f.request(route)).status, 403)
@@ -633,7 +646,354 @@ test('notification errors do not suggest repeating an already committed purge', 
   assert.equal(f.archived.size, 0)
 })
 
+const historyPreview = f => f.request('history', { action: 'preview' })
+const historyClean = (f, plan) => f.request('history', { action: 'clean', token: plan.token })
+const orphan = async (t, options = {}) => {
+  const f = await fixture(t, options)
+  f.cache.set(OTHER, { rows: { title: 'sensitive title' } })
+  return f
+}
+
+test('residue review is read-only and only clears verified absent records, not surviving chats or files', async t => {
+  const opts = { workspace: true, pins: [OTHER], members: [ID, OTHER] }
+  const f = await orphan(t, opts)
+  const plan = await historyPreview(f)
+  assert.equal(plan.status, 200)
+  assert.deepEqual(plan.rows, [{ id: OTHER, cache: true, pin: true, workspaces: 1 }])
+  assert.ok(plan.token && !JSON.stringify(plan).includes('sensitive title'))
+  assert.equal(f.cache.size, 2)
+  assert.deepEqual(opts.pins, [OTHER])
+  assert.equal((await historyClean(f, plan)).cleaned, 1)
+  assert.deepEqual(opts.members, [ID])
+  assert.deepEqual(opts.pins, [])
+  assert.deepEqual([...f.cache.keys()], [ID])
+  assert.equal(f.calls.open + f.calls.unarchive, 0)
+  assert.ok(f.archived.has(ID) && await exists(f.log) && await exists(path.join(f.work, '.hidden')))
+  assert.equal((await historyClean(f, plan)).code, 'HISTORY_EXPIRED')
+})
+
+test('residue scan works without an archive and protects an unarchived chat with storage', async t => {
+  const f = await orphan(t, { unarchived: true })
+  assert.deepEqual((await historyPreview(f)).rows.map(r => r.id), [OTHER])
+  assert.ok(await exists(f.log) && f.cache.has(ID))
+})
+
+for (const reason of ['log', 'listed', 'resident', 'archived', 'cache changed', 'writer', 'unreadable',
+  'activity', 'missing probe', 'new pin', 'storage replaced', 'new review', 'expired', 'stat error']) {
+  test(`history plan protects the target on ${reason}`, async t => {
+    const options = {}
+    const f = await orphan(t, options)
+    const plan = await historyPreview(f)
+    const backend = f.ctx.sessionPersistence
+    assert.ok(plan.token)
+    if (reason === 'log') backend.stat = async () => ({ header: { id: OTHER } })
+    if (reason === 'listed') options.snapshots = [{ header: { id: OTHER } }]
+    if (reason === 'resident') f.ctx.sessions.get = () => ({})
+    if (reason === 'archived') f.archived.add(OTHER)
+    if (reason === 'cache changed') f.cache.get(OTHER).rows.title = 'recent'
+    if (reason === 'writer') backend.reserveDeletion = async () => { throw new Error('busy') }
+    if (reason === 'unreadable') options.unreadable = true
+    if (reason === 'activity') options.activity = () => [{ kind: 'schedule' }]
+    if (reason === 'missing probe') delete backend.hasStoredJsonl
+    if (reason === 'new pin') options.pins = [OTHER]
+    if (reason === 'storage replaced') backend.identity = Symbol()
+    if (reason === 'new review') await historyPreview(f)
+    if (reason === 'stat error') options.statError = OTHER
+    if (reason === 'expired') {
+      const now = Date.now()
+      t.mock.method(Date, 'now', () => now + 301000)
+    }
+    const result = await historyClean(f, plan)
+    assert.ok(!result.ok || (result.cleaned === 0 && result.failed + result.skipped === 1), JSON.stringify(result))
+    assert.ok(f.cache.has(OTHER) && f.cache.has(ID) && await exists(f.log))
+    assert.equal(f.calls.open, 0)
+  })
+}
+
+test('history cleanup never accepts arbitrary paths, targets, or a recycled preview', async t => {
+  const f = await orphan(t)
+  const plan = await historyPreview(f)
+  for (const extra of [{ path: f.work }, { sessionId: ID }, { rows: plan.rows }]) {
+    assert.equal((await f.request('history', { action: 'clean', token: plan.token, ...extra })).status, 400)
+  }
+  assert.equal((await f.request('history', { action: 'clean', token: 'bad' })).status, 409)
+  assert.ok(f.cache.has(OTHER))
+  await f.reload()
+  assert.equal((await historyClean(f, plan)).code, 'HISTORY_EXPIRED')
+})
+
+test('several filtered workspace members cannot be implicitly pruned by one review', async t => {
+  const f = await orphan(t)
+  const get = f.ctx.storageDomain.get
+  f.ctx.storageDomain.get = name => name === 'workspace' ? {
+    table: () => ({ get: () => ({ sessionIds: [ID, OTHER] }) }),
+  } : get(name)
+  const plan = await historyPreview(f)
+  assert.equal(plan.rows.length, 0)
+  assert.equal(plan.skipped, 1)
+  assert.equal(f.calls.detach.length, 0)
+})
+
+test('a reservation for a missing chat is released without deleting its storage', async t => {
+  const f = await orphan(t)
+  const calls = []
+  f.ctx.sessionPersistence.reserveDeletion = async id => {
+    calls.push(id)
+    return { delete: async () => calls.push('delete'), release: async () => calls.push('release') }
+  }
+  assert.equal((await historyClean(f, await historyPreview(f))).cleaned, 1)
+  assert.deepEqual(calls, [OTHER, 'release'])
+})
+
+for (const mode of ['disabled', 'unused', 'synced', 'failed']) {
+  test(`history uses the public search method only on confirmation: ${mode}`, async t => {
+    const f = await fixture(t)
+    const query = f.ctx.sessionQuery
+    query.config = { path: ':memory:', openAt: mode === 'disabled' ? 'never' : mode === 'unused' ? 'first-search' : 'startup' }
+    let calls = 0
+    query.searchSessions = async (args, options) => {
+      calls++
+      assert.equal(args.limit, 1)
+      assert.match(args.query, /^[0-9a-f]{32}$/)
+      assert.ok(options.signal)
+      if (mode === 'failed') throw new Error('not ready')
+      return { items: [] }
+    }
+    const plan = await historyPreview(f)
+    assert.equal(calls, 0)
+    assert.equal(plan.rows.length, 0)
+    if (['disabled', 'unused'].includes(mode)) {
+      assert.equal(plan.token, undefined)
+      assert.equal(plan.search, mode)
+    } else {
+      assert.equal((await historyClean(f, plan)).search, mode)
+      assert.equal(calls, 1)
+    }
+    assert.equal(f.calls.open, 0)
+  })
+}
+
+test('one index sync per committed batch, none for scans, unauthorized or merely queued requests', async t => {
+  const options = { status: 'idle' }
+  const f = await fixture(t, options)
+  let syncs = 0
+  Object.assign(f.ctx.sessionQuery, {
+    config: { openAt: 'startup', path: ':memory:' },
+    searchSessions: async () => { syncs++; return { items: [] } },
+  })
+  await f.request('scan', {})
+  await f.request('delete', { sessionId: OTHER })
+  assert.equal((await defer(f)).ok, true)
+  assert.equal(syncs, 0)
+  options.status = undefined
+  await f.reload(true)
+  await f.request('scan', {})
+  assert.equal(syncs, 1)
+  f.archived.add(ID)
+  f.archived.add(OTHER)
+  const batch = await f.request('delete', { sessionIds: [ID, OTHER], missingIds: [ID, OTHER] })
+  assert.equal(batch.search, 'synced')
+  assert.equal(syncs, 2)
+})
+
+test('failure to reconcile search does not turn an irreversible purge into a retry', async t => {
+  const f = await fixture(t)
+  f.ctx.sessionQuery.config = { path: ':memory:', openAt: 'startup' }
+  f.ctx.sessionQuery.searchSessions = async () => { throw new Error('index locked') }
+  const outcome = await f.request()
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.search, 'failed')
+  assert.equal(f.archived.size, 0)
+  assert.equal(await exists(f.log), false)
+  assert.equal(f.calls.open, 1)
+})
+
+test('history plans cannot expand beyond one batch or include a late cache entry', async t => {
+  const f = await fixture(t)
+  for (let i = 0; i < 101; i++) f.cache.set(`session-cccccccc-1111-2222-3333-${String(i).padStart(12, '0')}`, { rows: {} })
+  const plan = await historyPreview(f)
+  assert.equal(plan.rows.length, 100)
+  assert.equal(plan.more, true)
+  f.cache.set(OTHER, { rows: {} })
+  const result = await historyClean(f, plan)
+  assert.equal(result.cleaned, 100)
+  assert.equal(f.cache.size, 3)
+  assert.ok(f.cache.has(OTHER) && f.cache.has(ID))
+})
+
+test('0.4 native reservation deletes backend-only logs without opening a writer', async t => {
+  const f = await fixture(t)
+  let released = 0
+  f.ctx.sessionPersistence.capabilities = () => ({ delete: true })
+  f.ctx.sessionPersistence.reserveDeletion = async id => {
+    assert.equal(id, ID)
+    return { delete: async () => { await fs.unlink(f.log) }, release: async () => { released++ } }
+  }
+  assert.ok((await f.request()).ok)
+  assert.equal(released, 1)
+  assert.equal(f.calls.open, 0)
+})
+
+test('a new unknown file aborts native retirement and releases the reservation', async t => {
+  const f = await fixture(t)
+  const calls = []
+  f.ctx.sessionPersistence.capabilities = () => ({ delete: true })
+  f.ctx.sessionPersistence.reserveDeletion = async () => {
+    await fs.writeFile(path.join(f.directory, 'personal'), 'keep')
+    return { delete: async () => calls.push('delete'), release: async () => calls.push('release') }
+  }
+  assert.equal((await f.request()).ok, false)
+  assert.deepEqual(calls, ['release'])
+  assert.ok(await exists(f.log) && f.archived.has(ID))
+})
+
 const previewWork = (f, restart = false) => f.request('workspace-preview', { sessionId: ID, restart })
+const previewRemoval = (f, restart = false) => f.request('workspace-preview', { sessionId: ID, restart, removeWorkspace: true })
+const confirmRemoval = (f, plan, restart = false) => f.request('delete', {
+  sessionId: ID, workspace: { token: plan.token, name: plan.preview.name, removeWorkspace: true }, restartIds: restart ? [ID] : [],
+})
+
+test('only the last chat may remove the workspace, including files left by other chats', async t => {
+  const options = { workspace: true, members: [ID, OTHER] }
+  const f = await fixture(t, options)
+  assert.equal((await f.request('scan')).entries[0].workspaceMemberCount, 2)
+  assert.equal((await previewRemoval(f)).code, 'WORKSPACE_SHARED')
+  options.members = [ID]
+  const plan = await previewRemoval(f)
+  assert.equal(plan.preview.removeWorkspace, true)
+  assert.equal(plan.preview.files, 2)
+  const result = await confirmRemoval(f, plan)
+  assert.equal(result.results[0].workspaceRemoved, true, JSON.stringify(result))
+  assert.equal(await exists(f.work), false)
+  assert.equal(f.ctx.workspaceRegistry.get('ws-1'), undefined)
+  assert.equal(f.archived.size + f.cache.size, 0)
+})
+
+test('an empty-only token cannot remove the root, and vice versa', async t => {
+  const f = await fixture(t, { workspace: true })
+  const empty = await previewWork(f)
+  assert.equal((await confirmRemoval(f, empty)).results[0].code, 'WORKSPACE_CONFIRMATION_REQUIRED')
+  const remove = await previewRemoval(f)
+  const mismatch = await f.request('delete', { sessionId: ID, workspace: { token: remove.token, name: 'work' } })
+  assert.equal(mismatch.results[0].code, 'WORKSPACE_CONFIRMATION_REQUIRED')
+  assert.equal((await confirmRemoval(f, remove)).ok, false)
+  assert.ok(await exists(f.log) && await exists(f.work))
+})
+
+test('0.4 checks all resources of other workspaces, not just their main directories', async t => {
+  const options = { workspace: true, environment: 'env1', otherWorkspaces: [
+    { id: 'ws-2', defaultEnvironmentId: 'env2', sessionIds: [] },
+  ] }
+  const f = await fixture(t, options)
+  const other = path.join(path.dirname(f.work), 'other')
+  const dirs = { env1: [f.work], env2: [other] }
+  f.ctx.workspaceRegistry.environments = {
+    get: id => ({ id, resources: dirs[id].map(path => ({ kind: 'dir', path })) }),
+    mainDirectory: id => dirs[id][0],
+  }
+  const plan = await previewRemoval(f)
+  dirs.env2.push(path.join(f.work, 'sub'))
+  assert.equal((await confirmRemoval(f, plan)).results[0].code, 'WORKSPACE_SHARED')
+  dirs.env2 = [f.work]
+  assert.equal((await previewRemoval(f)).code, 'WORKSPACE_SHARED')
+  dirs.env2 = [other]
+  dirs.env1.push(other)
+  assert.equal((await previewRemoval(f)).code, 'WORKSPACE_MULTIPLE_DIRECTORIES')
+  dirs.env1 = [path.join(f.work, 'sub')]
+  assert.equal((await previewRemoval(f)).code, 'WORKSPACE_UNVERIFIED')
+  assert.ok(await exists(f.log) && await exists(f.work))
+})
+
+test('a member arriving during the final activity check blocks even the first log unlink', async t => {
+  const options = { workspace: true }
+  const f = await fixture(t, options)
+  const plan = await previewRemoval(f)
+  options.onOpen = () => {
+    options.activity = () => { options.members = [ID, OTHER]; return [] }
+  }
+  const result = await confirmRemoval(f, plan)
+  assert.equal(result.results[0].code, 'WORKSPACE_SHARED')
+  assert.equal(f.closeCount, 1)
+  assert.ok(await exists(f.log) && await exists(path.join(f.work, '.hidden')))
+  assert.ok(f.ctx.workspaceRegistry.get('ws-1'))
+})
+
+for (const arrival of ['file', 'member']) {
+  test(`a late ${arrival} prevents removing the reviewed root and registration`, async t => {
+    const options = { workspace: true }
+    const f = await fixture(t, options)
+    const plan = await previewRemoval(f)
+    const newcomer = path.join(f.work, 'unreviewed')
+    const original = fs.rmdir
+    t.mock.method(fs, 'rmdir', async (dir, ...args) => {
+      const result = await original(dir, ...args)
+      if (dir === path.join(f.work, 'sub')) {
+        if (arrival === 'file') await fs.writeFile(newcomer, 'keep')
+        else options.members = [ID, OTHER]
+      }
+      return result
+    })
+    const outcome = await confirmRemoval(f, plan)
+    assert.equal(outcome.results[0].code, 'WORKSPACE_INCOMPLETE', JSON.stringify(outcome))
+    assert.ok(f.archived.has(ID) && f.ctx.workspaceRegistry.get('ws-1') && await exists(f.work))
+    if (arrival === 'file') assert.equal(await fs.readFile(newcomer, 'utf8'), 'keep')
+  })
+}
+
+test('remove requests reject malformed scope and never accept client-selected paths', async t => {
+  const f = await fixture(t, { workspace: true })
+  const plan = await previewRemoval(f)
+  const workspace = { token: plan.token, name: 'work', removeWorkspace: true }
+  for (const body of [
+    { sessionId: ID, removeWorkspace: true },
+    { sessionId: ID, workspace: { ...workspace, path: f.directory } },
+    { sessionId: ID, workspace: { ...workspace, removeWorkspace: 'true' } },
+    { sessionIds: [ID, OTHER], workspace },
+    { sessionId: ID, missingIds: [ID], workspace },
+  ]) assert.equal((await f.request('delete', body)).status, 400)
+  assert.equal((await f.request('workspace-preview', { sessionId: ID, restart: false, path: f.work })).status, 400)
+  assert.equal(f.calls.open, 0)
+  assert.ok(await exists(f.log) && await exists(f.work))
+})
+
+for (const change of ['none', 'new member', 'undo', 'downgrade', 'invalid scope', 'edited file']) {
+  test(`restart deletion of the root and registration: ${change}`, async t => {
+    const options = { workspace: true, attached: true }
+    const f = await fixture(t, options)
+    const plan = await previewRemoval(f, true)
+    assert.equal((await confirmRemoval(f, plan, true)).results[0].pendingRemoval, true)
+    assert.equal((await f.request('scan')).entries[0].pendingRemoval, true)
+    if (change === 'new member') options.members = [OTHER, ID]
+    if (change === 'undo') await f.request('cancel', { sessionId: ID })
+    if (change === 'downgrade') delete f.records.get(ID).removeWorkspace
+    if (change === 'invalid scope') f.records.get(ID).removeWorkspace = 'yes'
+    if (change === 'edited file') await fs.writeFile(path.join(f.work, '.hidden'), 'edited')
+    options.attached = false
+    await f.reload(true)
+    assert.equal(await exists(f.log), change !== 'none')
+    assert.equal(await exists(f.work), change !== 'none')
+    assert.equal(Boolean(f.ctx.workspaceRegistry.get('ws-1')), change !== 'none')
+    assert.equal(f.records.size, 0)
+  })
+}
+
+test('failed deregistration is not presented as a completed workspace deletion', async t => {
+  const f = await fixture(t, { workspace: true, fail: 'registry' })
+  const outcome = await confirmRemoval(f, await previewRemoval(f))
+  assert.equal(outcome.results[0].code, 'WORKSPACE_REGISTRY_INCOMPLETE')
+  assert.equal(await exists(f.work), false)
+  assert.ok(f.archived.has(ID) && f.ctx.workspaceRegistry.get('ws-1'))
+})
+
+test('a backend that opts out of deletion cannot be overridden by the JSONL probe', async t => {
+  const f = await fixture(t, { workspace: true })
+  f.ctx.sessionPersistence.capabilities = () => ({ delete: false })
+  assert.equal((await f.request('scan')).deletionAvailable, false)
+  assert.equal((await previewRemoval(f)).code, 'UNSUPPORTED_SAFE_DELETE')
+  assert.equal((await f.request()).results[0].code, 'UNSUPPORTED_SAFE_DELETE')
+  assert.ok(await exists(f.log) && await exists(f.work))
+})
+
 const confirmWork = (f, plan, restart = false) => f.request('delete', {
   sessionId: ID, workspace: { token: plan.token, name: plan.preview.name }, restartIds: restart ? [ID] : [],
 })

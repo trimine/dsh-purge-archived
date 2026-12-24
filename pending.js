@@ -48,9 +48,11 @@ export async function openPending(ctx) {
   return {
     has: id => records.has(id),
     includesWorkspace: id => Boolean(records.get(id)?.workspaceDigest),
-    add(id, identity, workspaceDigest) {
+    removesWorkspace: id => records.get(id)?.removeWorkspace === true,
+    add(id, identity, workspaceDigest, removeWorkspace) {
       return serialize(async () => {
-        const record = { host: HOST, identity, confirmedAt: Date.now(), ...(workspaceDigest && { workspaceDigest }) }
+        const record = { host: HOST, identity, confirmedAt: Date.now(), ...(workspaceDigest && { workspaceDigest }),
+          ...(removeWorkspace && { removeWorkspace: true }) }
         await unit.putRecord(TABLE, id, record)
         records.set(id, record)
       })
@@ -62,13 +64,14 @@ export async function openPending(ctx) {
         const valid = typeof record?.host === 'string' && /^\d+:\d+(?:\.\d+)?$/.test(record.host) &&
           typeof record.identity === 'string' && /^[a-f0-9]{64}$/.test(record.identity) &&
           (record.workspaceDigest === undefined || (typeof record.workspaceDigest === 'string' && /^[a-f0-9]{64}$/.test(record.workspaceDigest))) &&
+          (record.removeWorkspace === undefined || (record.removeWorkspace === true && record.workspaceDigest !== undefined)) &&
           Number.isSafeInteger(record.confirmedAt) && age >= 0 && age <= MAX_AGE
         if (valid && record.host === HOST) continue
         // Consume durably before starting. A failure or interruption must not
         // cause another deletion attempt on a later, unrelated startup.
         try {
           await cancel(id)
-          if (valid) await run(id, record.identity, record.workspaceDigest)
+          if (valid) await run(id, record.identity, record.workspaceDigest, record.removeWorkspace === true)
         } catch (error) {
           failed(id, error)
         }

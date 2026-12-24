@@ -1,5 +1,33 @@
 # Changelog / 更新记录
 
+## 1.5.0
+
+### 中文
+
+- 新增「检查已删除对话残留」，独立预览和确认清理已核实的孤立投影缓存、置顶记录和工作区关联。仅归档不会触发删除。
+- 永久删除后按批次请求 DSH 同步已有搜索索引，也可单独同步。禁用搜索时不打开索引，索引故障不重试已提交的删除。
+- 0.4 在已核实的纯后端目录上使用原生删除预留。保留兼容模式与文件管理器元数据保护，减少重启失败日志中记录的标识信息。
+
+### English
+
+- Review and confirm stale projection caches, pins and workspace links independently. Archiving alone never purges a chat.
+- Reconcile existing search indexes once per committed batch or on request. Do not enable search or retry completed deletions on sync failure.
+- Use native 0.4 reservations for backend-only directories, preserve desktop metadata via the fallback and limit identifiers in restart warnings.
+
+## 1.4.0
+
+### 中文
+
+- 支持 DSH 0.3.0-rc.5 和 0.4.0-alpha.1。修复 0.4 工作区改用环境资源后目录预览失败的问题，核对其他工作区的全部目录；拒绝不支持删除的后端。
+- 删除工作区最后一条已归档对话时，可在清空文件之外，另选删除根目录和工作区登记。默认只删除对话。共享目录、多目录工作区、批量操作和无日志条目不能删除工作区。
+- 预览、二次确认和重启请求绑定到所选范围。整区删除可在重启前撤销，旧版清空请求不会删除根目录。若文件删除和登记清理只有部分完成，单独提示检查。
+
+### English
+
+- Support DSH 0.3.0-rc.5 and 0.4.0-alpha.1. Fix workspace previews on environment-based workspaces, check every directory of other workspaces and respect backend deletion capabilities.
+- For the last remaining chat, optionally remove the reviewed root and registration as well as the files. Default to chat-only deletion. Exclude shared or multi-folder workspaces, batch operations and missing logs.
+- Bind the preview, confirmation and restart request to the chosen scope. Pending removals can be undone. Legacy empty-only approvals never remove the root. Report partial cleanup separately.
+
 ## 1.3.0
 
 ### 中文

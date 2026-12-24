@@ -4,7 +4,7 @@
 import { strict as assert } from 'node:assert'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, realpath, writeFile, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -25,15 +25,16 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
     const pkg = installed(`dsh-${name}`)
     return ctx.plugin(pkg.default ?? pkg, config).await()
   }
-  async function request(action, body = {}) {
+  async function request(action, body = {}, expectedStatus = 200) {
     const req = Readable.from([Buffer.from(JSON.stringify(body))])
     req.method = 'POST'
     req.headers = { host: 'localhost', 'content-type': 'application/json' }
-    let result
+    let result, status
     await routes.get(`/dsh-purge-archived/${action}`)(req, {
-      writeHead(status) { assert.equal(status, 200) },
+      writeHead(value) { status = value },
       end(text) { result = JSON.parse(text) },
     }, { principal: { kind: 'owner' }, signal: new AbortController().signal })
+    assert.equal(status, expectedStatus, JSON.stringify(result))
     return result
   }
 
@@ -48,7 +49,9 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
     await mount('session-projection-cache', { writeEveryEvents: 200, writeIntervalMs: 5000 })
     await mount('agent')
     await mount('workspace')
-    await mount('session-query-sqlite', { path: ':memory:', openAt: 'never' })
+    const search = compression === 'zstd'
+    const index = path.join(root, 'test-search.sqlite')
+    await mount('session-query-sqlite', { path: index, openAt: search ? 'startup' : 'never' })
     ctx.provide('webServer', { register(route) {
       assert.equal(route.auth, 'required')
       routes.set(route.path, route.handler)
@@ -65,6 +68,8 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
     const dedicated = path.join(root, 'dedicated')
     if (phase === 'create') await mkdir(dedicated)
     const projectWorkspace = await registry.create(dedicated, 'dedicated')
+    const scope = compression === 'zstd' ? { removeWorkspace: true } : {}
+    const retired = path.join(root, 'retired')
     const makeHeader = sessionId => buildSessionHeader(sessionId, { cwd: regular })
     if (phase === 'create') {
       for (const sessionId of [cold, keep]) {
@@ -90,6 +95,93 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
         await writeFile(finder, 'finder')
         await writeFile(sidecar, 'sidecar')
         await ctx.plugin(plugin).await()
+        // Simulate deletion outside the plugin with one deliberately missing
+        // temporary log. Keep the pin, membership and checkpoint as evidence.
+        const orphan = id()
+        const header = makeHeader(orphan)
+        const writer = await persistence.create(header)
+        await writer.flush()
+        await writer.close()
+        await workspace.attachSession(orphan)
+        await registry.pinSession(orphan)
+        const table = ctx.storageDomain.get('session_projcache').table('sessions')
+        const checkpoint = { identity: { formatVersion: header.version, createdAt: header.createdAt,
+          cwd: regular, isSeeded: false, inheritedEventCount: 0 }, rows: {} }
+        await (table.set ?? table.put).call(table, orphan, checkpoint)
+        assert.ok(table.get(orphan))
+        const indexed = sessionId => {
+          // Read-only verification against a test database, never a profile.
+          const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+          const db = new DatabaseSync(index, { readOnly: true })
+          try {
+            const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE '%session%'").all()
+            return tables.some(({ name }) => /^[a-z_]+$/.test(name) && db.prepare(`PRAGMA table_info(${name})`).all().some(c => c.name === 'id') &&
+              db.prepare(`SELECT 1 FROM ${name} WHERE id = ?`).get(sessionId) !== undefined)
+          } finally { db.close() }
+        }
+        if (search) {
+          await ctx.sessionQuery.searchSessions({ query: 'fixture', limit: 1 })
+          assert.ok(indexed(orphan) && indexed(keep))
+        }
+        const file = (await persistence.stat(orphan)).location.path
+        assert.equal(await realpath(file), file)
+        assert.equal(path.basename(path.dirname(file)), orphan)
+        assert.equal(path.dirname(path.dirname(path.dirname(file))), path.join(root, 'logs'))
+        await unlink(file)
+        const review = await request('history', { action: 'preview' })
+        assert.deepEqual(review.rows, [{ id: orphan, cache: true, pin: true, workspaces: 1 }])
+        assert.equal(review.search, search ? 'ready' : 'disabled')
+        if (search) assert.ok(indexed(orphan))
+        const resultHistory = await request('history', { action: 'clean', token: review.token })
+        assert.equal(resultHistory.cleaned, 1, JSON.stringify(resultHistory))
+        assert.equal(resultHistory.search, search ? 'synced' : 'disabled')
+        assert.equal(table.get(orphan), undefined)
+        assert.ok(!registry.pinnedSessionIds.includes(orphan) && !workspace.sessionIds.includes(orphan))
+        if (search) assert.ok(!indexed(orphan) && indexed(keep) && indexed(cold))
+        else await assert.rejects(realpath(index), { code: 'ENOENT' })
+        assert.ok((await persistence.stat(keep)) && (await persistence.stat(cold)))
+        // Two real members, including one not archived. The first deletion
+        // keeps its files; only the last can remove the directory and record.
+        await mkdir(retired)
+        const retiring = await registry.create(retired, 'temporary')
+        const first = id(), last = id()
+        for (const sessionId of [first, last]) {
+          const writer = await persistence.create(buildSessionHeader(sessionId, { cwd: retired }))
+          await writer.flush()
+          await writer.close()
+          await retiring.attachSession(sessionId)
+        }
+        await writeFile(path.join(retired, '.previous'), 'previous chat')
+        await registry.archiveSession(first)
+        const denied = await request('workspace-preview', { sessionId: first, restart: false, removeWorkspace: true }, 409)
+        assert.equal(denied.code, 'WORKSPACE_SHARED')
+        assert.equal((await request('delete', { sessionId: first })).ok, true)
+        await registry.archiveSession(last)
+        assert.deepEqual([...retiring.sessionIds], [last])
+        const rowAfterDelete = (await request('scan')).entries.find(row => row.sessionId === last)
+        assert.equal(rowAfterDelete.workspaceMemberCount, 1)
+        if (registry.environments) {
+          // In 0.4 an additional resource in another environment may point to
+          // the very same folder. It must invalidate an existing preview.
+          const env = workspace.defaultEnvironmentId
+          const resources = registry.environments.require(env).resources
+          const stale = await request('workspace-preview', { sessionId: last, restart: false, removeWorkspace: true })
+          await registry.environments.setResources(env, [...resources, { kind: 'dir', path: retired }])
+          const changed = await request('delete', { sessionId: last,
+            workspace: { name: 'retired', token: stale.token, removeWorkspace: true } })
+          assert.equal(changed.results[0].code, 'WORKSPACE_SHARED')
+          assert.ok(await persistence.stat(last))
+          assert.equal(await readFile(path.join(retired, '.previous'), 'utf8'), 'previous chat')
+          await registry.environments.setResources(env, resources)
+        }
+        const finalPlan = await request('workspace-preview', { sessionId: last, restart: false, removeWorkspace: true })
+        assert.equal(finalPlan.preview.files, 1)
+        const removal = await request('delete', { sessionId: last,
+          workspace: { name: 'retired', token: finalPlan.token, removeWorkspace: true } })
+        assert.equal(removal.results[0].workspaceRemoved, true, JSON.stringify(removal))
+        assert.equal(registry.get(retiring.id), undefined)
+        await assert.rejects(readdir(retired), { code: 'ENOENT' })
+        assert.ok(registry.get(workspace.id), 'another workspace with the same title survives')
         const projectData = await ctx.sessionData.create(buildSessionHeader(project, { cwd: dedicated }))
         const projectSession = ctx.sessions.prepare(projectData, { mode: 'create' })
         await projectData.flush()
@@ -99,10 +191,10 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
           await projectWorkspace.attachSession(project)
           await registry.archiveSession(project)
           await writeFile(path.join(dedicated, 'example.txt'), 'temporary')
-          const preview = await request('workspace-preview', { sessionId: project, restart: true })
+          const preview = await request('workspace-preview', { sessionId: project, restart: true, ...scope })
           assert.equal(preview.preview.files, 1)
           const queued = await request('delete', { sessionIds: [project], restartIds: [project],
-            workspace: { token: preview.token, name: 'dedicated' } })
+            workspace: { token: preview.token, name: 'dedicated', ...scope } })
           assert.equal(queued.results[0].pendingWorkspace, true, JSON.stringify(queued))
           assert.equal(await readFile(path.join(dedicated, 'example.txt'), 'utf8'), 'temporary')
         } finally {
@@ -119,6 +211,8 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
         const result = await request('delete', { sessionIds: [cold, idle], restartIds: [idle] })
         assert.equal(result.ok, true, JSON.stringify(result))
         assert.deepEqual(result.results.map(item => item.reason), ['archived', 'deferred'])
+        assert.equal(result.search, search ? 'synced' : 'disabled')
+        if (search) assert.ok(!indexed(cold) && indexed(keep))
         assert.equal(await persistence.stat(cold), undefined)
         assert.equal(await readFile(finder, 'utf8'), 'finder')
         assert.equal(await readFile(sidecar, 'utf8'), 'sidecar')
@@ -141,9 +235,16 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
       assert.equal(ctx.storageDomain.get('session_projcache').table('sessions').get(idle), undefined)
       assert.deepEqual([...registry.archivedSessionIds], [])
       assert.deepEqual([...workspace.sessionIds], [keep])
-      assert.deepEqual(await readdir(dedicated), [])
+      await assert.rejects(readdir(retired), { code: 'ENOENT' })
+      if (scope.removeWorkspace) {
+        await assert.rejects(readdir(dedicated), { code: 'ENOENT' })
+        assert.equal(registry.get(projectWorkspace.id), undefined)
+      } else {
+        assert.deepEqual(await readdir(dedicated), [])
+        assert.deepEqual([...projectWorkspace.sessionIds], [])
+      }
+      assert.equal(registry.list().length, scope.removeWorkspace ? 1 : 2)
       assert.equal(await persistence.stat(project), undefined)
-      assert.deepEqual([...projectWorkspace.sessionIds], [])
     }
     assert.ok(await persistence.stat(keep))
     console.log(`${compression} ${phase}: passed`)
@@ -154,7 +255,7 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
 
 const temp = await realpath(tmpdir())
 if (process.argv.length === 2) {
-  console.log(`DSH ${installed('dsh/package.json').version}, Node ${process.version}`)
+  console.log(`DSH workspace ${installed('dsh-workspace/package.json').version}, Node ${process.version}`)
   for (const compression of ['zstd', 'none']) {
     const root = await mkdtemp(path.join(temp, prefix))
     const ids = [id(), id(), id(), id()]

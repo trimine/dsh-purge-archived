@@ -6,26 +6,46 @@
 
 **清理已归档对话**用于删除 DeepSeek Harness 本地归档。未加载的对话可立即删除。显示「空闲 · 已加载」时，勾选对话，点击「删除所选」，再确认「下次启动时删除」。重启前可在面板点击「撤销」。
 
-### 可选操作：清空工作区
+| 你想做什么 | 选择哪个入口 | 工作区文件 |
+| --- | --- | --- |
+| 永久删除已归档对话 | 「删除所选」或「永久删除…」 | 默认保留 |
+| 移除归档列表中已无日志的条目 | 「清理无日志条目」 | 保留 |
+| 核对已删除对话留下的缓存、置顶和工作区关联 | 「检查已删除对话残留」 | 保留 |
+| 清空工作区，或连同根目录和登记一起删除 | 在最后一条有日志的归档对话上单独确认范围 | **永久删除** |
 
-**默认保留工作区文件。** 如需一并清空，请先备份，再在清理面板只选一个有日志的归档对话，点击「删除所选」。也可从该对话的「…」菜单进入。
+如需清空工作区，请在删除最后一条对话**之前**选择范围。事后检查残留不能补删目录。
 
-1. 勾选「同时清空工作区文件夹」，点击「核对文件范围」。这一步只预览，不删除。
-2. 逐项核对完整路径、文件数、子文件夹数和大小。清空范围包括隐藏文件、原有文档、代码和 `.git`，即使它们与对话无关。操作不经过回收站。
-3. 输入弹窗指定的文件夹名，再点击「删除对话并清空文件」或「重启时删除对话和文件」。点击「上一步」或按 Esc 可退出确认。预览 5 分钟内有效，只能用一次。
+### 检查已删除对话残留
 
-清空后保留工作区根目录及其登记。批量删除和「清理无日志条目」不能清空工作区。插件要求会话日志中的工作目录与 DSH 登记的独占目录一致。共享或嵌套的工作区、盘符根目录、用户主目录、受保护目录、链接、跨设备条目或超过 20,000 个条目或 64 层的目录会被拒绝。可以取消勾选后只删除对话。
+**归档不是删除。** 未确认删除的对话不会自动清理。请在侧边栏「清理已归档对话」中永久删除要移除的归档对话。每批删除成功后，插件会尝试让 DSH 同步已启用、已初始化的本地搜索索引。重启删除只在实际执行后同步。索引同步失败不代表日志删除失败。
 
-重启前撤销或取消归档会同时取消两项操作。执行前重新核对日志及目录清单的指纹，发生变化时跳过。请先关闭正在使用目录的其他程序。清空按已核对的清单逐项执行，无法原子回滚。若日志删除后清空中断，可能有部分文件已删除，请先检查目录，再处理无日志登记。
+即使归档列表为空，也可使用「检查已删除对话残留」。先核对会话 ID 和数量，再点「清理已核对的残留」。每批最多 100 个会话，预览 5 分钟内有效且只能使用一次。未发现可清理记录但已有可用索引时，可单独选择「同步搜索索引」。这个按钮不代表索引中一定有残留。
+
+- 候选来自投影缓存、置顶记录和工作区关联。仍有日志、已归档、已加载、有活动、待重启删除或无法验证的会话不会作为孤立记录清理。已归档但无日志的条目请用「清理无日志条目」。
+- 执行前重新检查。若移除某条工作区关联可能连带移除其他隐藏成员，就跳过该条。状态变化或记录已更新时也会跳过。部分失败后请重新检查；不会在后台不断重试。
+- 索引同步使用 DSH 的公开本地搜索接口，依据当前对话集合更新**整个索引**。不会直接改数据库、删除索引文件或开启已禁用的搜索。没有可用索引时只清理可验证的记录。
+- 本操作不会删除任何会话日志、工作区文件、共享附件、分支对话或工具输出临时文件。附件按内容共享，临时文件可能被其他会话引用。搜索索引与缓存清理是逻辑删除，不保证磁盘级不可恢复；系统备份、其他会话中的副本、全局运行日志和外部服务记录不在范围内。
+
+### 删除最后一条对话时，清空文件夹或删除整个工作区
+
+**默认只删除对话，保留工作区和文件。** 请先备份。工作区中其他对话必须已永久删除；未归档、已归档、待重启删除都仍算在内。若刚安排了重启删除，请等它实际完成后再刷新。单独勾选最后一条有日志的归档对话，点击「删除所选」，或从该对话的「… → 永久删除…」进入。
+
+1. 勾选「同时清空工作区文件夹」会保留空的根目录和 DSH 登记。要彻底移除工作区，再勾选「连同根目录一起删除，并从 DSH 移除该工作区」。两项默认都不勾选。
+2. 点击「核对文件范围」。此时尚未删除。请核对完整路径、文件数、子文件夹数和大小。**包括其他已删对话留下的文件、隐藏文件、原有文档、代码和 `.git`，即使与本次对话无关。操作不经过回收站。**
+3. 输入弹窗指定的文件夹名，确认对应的操作。删除整个工作区时按钮为「删除工作区和对话」或「重启时删除工作区和对话」。点击「上一步」可更改范围，按 Esc 可取消。预览 5 分钟内有效，只能用一次。
+
+批量删除和「清理无日志条目」不能操作工作区文件。要求日志中的工作目录与 DSH 登记的唯一目录一致。0.4 的多目录工作区不能整区删除或清空；如果其他工作区的任一目录重叠、还有其他会话日志指向目录内、存在链接或跨设备条目，或目录受保护、超过 20,000 个条目或 64 层，操作会被拒绝。取消勾选仍可只删除对话。
+
+重启前撤销或取消归档会取消整项请求。执行前重新核对成员、日志及目录清单指纹，发生变化时跳过。旧版的清空授权不会变成整区删除。请关闭占用该目录的程序，清理时不要创建新对话或文件。清理按预览清单逐项执行，无法原子回滚。整区删除只移除已空的根目录，再按原 ID 移除登记。如果中断，请先检查目录和 DSH 工作区列表，再处理无日志登记。
 
 ### 为什么需要它
 
-DSH 归档后会保留本地对话日志。插件只清理**归档集合内**的对话。
+DSH 归档后会保留本地对话日志。只有仍在归档列表中的对话才能永久删除。「检查已删除对话残留」只处理已不存在的对话留下的记录，不能用来删除现存对话。
 
 ### 删除是怎么做的
 
 1. 通过 DSH 的 `workspace/session-activity` 检查 Agent 回合、后台作业、子代理和定时任务。存在活动或无法核实状态时拒绝删除。
-2. 对冷会话取得 `sessionPersistence.open(id, 'write')` 写入锁，复核所有代日志后持锁删除。空闲但仍加载的会话无法在同一 Host 进程内安全释放其所有者持有的锁，因此可将请求保存到清理插件的本地存储，待**完全退出并重新打开 DSH**后再尝试。
+2. 在支持 `reserveDeletion` 的 JSONL 后端，对只有已核实后端文件的会话目录优先使用原生删除预留。rc.5 或有文件管理器元数据的目录使用 `sessionPersistence.open(id, 'write')` 持锁逐个删除日志。空闲但仍加载的会话可在**完全退出并重新打开 DSH**后再尝试。
 3. 重启后的请求再次核对归档状态、会话创建时间、所选日志和全部格式代的文件指纹。日志变化、仍有活动或仍被本机加载时会跳过；请求不会自动反复尝试。
 4. 日志确认消失后，清理投影缓存、工作区成员与归档标记，并通知已连接的客户端。
 
@@ -39,9 +59,9 @@ DSH 归档后会保留本地对话日志。插件只清理**归档集合内**的
 
 ### 会删除什么，不会删除什么
 
-插件会删除该会话的本地日志、投影缓存记录、归档标记和工作区成员记录。仅在会话目录为空时移除该目录，保留后端锁文件。DSH 自行在下次搜索时更新派生索引。
+插件会删除该会话的本地日志、投影缓存记录、归档标记和工作区成员记录。原生删除由后端管理自己的目录和锁；兼容模式只移除空目录，不删除锁文件。插件不自行清扫其他日志目录。
 
-Finder 和资源管理器生成的 `.DS_Store`、`.localized`、`Icon\r`、`Thumbs.db`、`desktop.ini` 会保留在原处。插件也会保留与同目录日志、锁文件或上述元数据配对的 `._` 文件。这些文件不计入日志大小，不影响重启删除。目录中有其他未知文件、子目录或链接时，插件仍会拒绝删除。
+**仅在 DSH 的会话日志目录内**，插件保留 Finder 和资源管理器生成的 `.DS_Store`、`.localized`、`Icon\r`、`Thumbs.db`、`desktop.ini`，以及与同目录日志、锁文件或上述元数据配对的 `._` 文件。这些文件不计入日志大小，不影响重启删除。日志目录中有其他未知文件、子目录或链接时，插件会拒绝删除。此保护不适用于你另行确认清空的工作区文件夹。
 
 普通删除保留工作目录里的文档和代码。单独确认清空时，目录内的附件、备份和导出也会删除。插件不会追踪或清理其他目录中的副本。
 
@@ -67,7 +87,7 @@ dsh plugin --profile desktop add dsh-purge-archived
 
 ### 兼容性与隐私
 
-本版本针对 DSH `0.3.0-rc.3` 的 Web/Desktop 服务与槽位 API，声明支持 `^0.3.0-rc.3`。使用 DSH JSONL 后端（Zstandard 或未压缩）验证日志是否存在并取得写锁。重启请求保存于 DSH `json` 键值存储，清空工作区只额外保存清单指纹。
+1.5.0 声明支持 `^0.3.0-rc.5 || 0.4.0-alpha.1`，已用两个指定版本的 DSH 服务做隔离集成测试。0.3 读取工作区路径，0.4 读取默认环境的主目录及资源。仅支持可核验并允许删除的 JSONL 后端（Zstandard 或未压缩）。重启请求保存于 DSH `json` 键值存储，工作区操作额外保存清单指纹和整区删除标志，不保存文件内容或路径。升级到 0.4 前请备份 DSH 数据，避免其工作区格式迁移影响回退。
 
 扫描与删除入口仅向通过 DSH 认证的 owner 开放，同源校验；插件不上传对话内容，也不访问外部网络。
 
@@ -77,26 +97,45 @@ dsh plugin --profile desktop add dsh-purge-archived
 
 **Clean up archived chats** deletes archived DeepSeek Harness conversations. Unloaded chats can be deleted immediately. For an **Idle · loaded** chat, choose **Delete selected** and confirm **Delete on restart**. Undo the request in the panel before quitting if needed.
 
-### Optional workspace cleanup
+| Goal | Action | Workspace files |
+| --- | --- | --- |
+| Permanently delete an archived chat | **Delete selected** or **Delete permanently…** | Kept by default |
+| Remove an archived entry whose log is missing | **Clean up missing logs** | Kept |
+| Review caches, pins and workspace links for chats no longer listed | **Check deleted chat residue** | Kept |
+| Empty a workspace or also remove its root and registration | Confirm the scope separately on the last archived chat with a log | **Permanently deleted** |
 
-**Workspace files are kept by default.** Back up the folder first. Select one archived chat with a stored log and choose **Delete selected**, or open **Delete permanently…** in that chat's menu.
+Choose the folder cleanup option **before** deleting the last chat. A later residue check cannot remove the folder.
 
-1. Check **Also empty the workspace folder** and choose **Review files**. The preview does not delete anything.
-2. Check the full path, file count, subfolder count and size. This includes hidden files, existing documents, source code and `.git`, even if unrelated to the chat. Deletion bypasses the recycle bin.
-3. Type the folder name shown in the dialog, then choose **Delete chat and files** or **Delete both on restart**. Choose **Back** or press Escape to leave the confirmation. Each preview is valid once for five minutes.
+### Check deleted chat residue
 
-The workspace folder and its registration remain. Batch deletion and missing-log cleanup cannot empty folders. The recorded working directory must match a dedicated, registered workspace. Shared or nested workspaces, volume roots, home and protected folders, links, cross-device entries, and trees exceeding 20,000 entries or 64 levels are refused. Uncheck the option to delete only the chat.
+Archiving alone does not delete anything. After each committed batch the plugin asks DSH to reconcile an existing, enabled local search index. Deferred deletions sync after execution, not when queued. Index failures do not undo deletion.
 
-Undoing the request or unarchiving before restart cancels both operations. The Host rechecks the log and folder fingerprints before proceeding and skips changed entries. Close other programs using the directory first. Cleanup processes the reviewed list one item at a time and cannot roll back. If it stops after log removal, some files may already be gone. Check the folder before cleaning up missing-log records.
+Choose **Check deleted chat residue** even when the archive is empty. Review the IDs and counts, then choose **Clean reviewed records**. Each single-use review covers up to 100 missing chats and expires in five minutes. If no records qualify but an index is available, you can still choose **Sync search index**. The button does not mean stale index entries were found.
+
+- Only verified missing projection-cache, pin and workspace membership records are eligible. Stored, archived, resident, active, pending, ambiguous or changed chats are excluded. Use **Clean up missing logs** for archived entries with missing logs. Review again after a partial failure.
+- DSH's public search method reconciles the **whole index** against current chats. No direct database writes, database removal or enabling disabled search. The review never deletes chat logs, workspace files, shared attachments, forks or spilled tool output. Other chats may still need those files.
+- This is logical deletion, not secure erasure. Copies in other conversations, global logs, system backups and external services are out of scope.
+
+### Empty a folder or remove a workspace with its last chat
+
+**Workspace files and registration are kept by default.** Back up the folder first. All other chats must have been permanently removed. Archived, unarchived and pending chats still count. Wait for any queued deletions to complete and refresh. Select the last archived chat with a stored log by itself and choose **Delete selected**, or open **Delete permanently…** in that chat's menu.
+
+1. Check **Also empty the workspace folder** to keep the root folder and registration. For full removal, also check **Also delete the root folder and remove the workspace from DSH**. Neither is selected by default.
+2. Choose **Review files**. The preview does not delete anything. Check the full path, file count, subfolder count and size. **This includes files left by deleted chats, hidden files, existing documents, source code and `.git`, even if unrelated to the chat. Deletion bypasses the recycle bin.**
+3. Type the folder name shown, then confirm the selected scope. For full removal choose **Delete workspace and chat** or **Delete workspace and chat on restart**. Choose **Back** to change scope or press Escape to cancel. Each preview is valid once for five minutes.
+
+Batch deletion and missing-log cleanup cannot remove workspace files. The recorded working directory must match a dedicated, registered workspace with exactly one folder. Multi-folder environments, overlapping resources of other workspaces, other session logs pointing into this folder, protected paths, links, cross-device entries and trees exceeding 20,000 entries or 64 levels are refused. Uncheck the option to delete only the chat.
+
+Undoing the request or unarchiving before restart cancels the whole request. The Host rechecks membership, log and folder fingerprints. Previous empty-only requests cannot authorize full removal. Close other programs using the directory first and avoid creating chats or files during cleanup. Cleanup processes the reviewed list one item at a time and cannot roll back. Full removal deletes the empty root, then deregisters the workspace by its original ID. If interrupted, check the folder and workspace list before cleaning up missing-log records.
 
 ### Why
 
-DSH keeps archived logs on disk. The plugin only removes conversations in the **archive set**.
+DSH keeps archived logs on disk. Only chats still in the archive can be permanently deleted. A residue check only cleans records for missing chats and cannot delete an existing chat.
 
 ### How deletion works
 
 1. Check DSH's `workspace/session-activity` providers for Agent turns, background jobs, subagents, and schedules. Active work or an inconclusive check blocks deletion.
-2. For a cold Session, acquire `sessionPersistence.open(id, 'write')`, verify every log generation, and delete while holding the writer lock. When an idle Session remains loaded and its owner still holds the lock, schedule deletion in local storage for the next **full DSH restart**.
+2. Prefer `reserveDeletion` on supported JSONL backends for verified backend-only directories. On rc.5 or with desktop metadata, acquire `sessionPersistence.open(id, 'write')` and remove verified generations while holding the writer lock. For an idle loaded session, schedule deletion for the next **full DSH restart**.
 3. At restart, recheck the archive mark, Session creation time, selected log, and physical fingerprints for all format generations. Changed logs, active work, and Sessions still loaded in the process are skipped and never retried repeatedly.
 4. After log absence is verified, clear the projection cache, workspace membership, and archive mark, then notify connected clients.
 
@@ -110,9 +149,9 @@ Requests expire after seven days. Unarchiving also cancels the request. The plug
 
 ### What is and is not deleted
 
-The plugin deletes local log files, projection-cache records, archive marks and workspace memberships. It removes empty session directories and leaves backend lock files in place. DSH reconciles its derived index on the next search.
+The plugin deletes local log files, projection-cache records, archive marks and workspace memberships. Native deletion manages its own directory and lock. The fallback removes only empty directories and leaves lock files in place.
 
-The plugin preserves Finder and Explorer metadata (`.DS_Store`, `.localized`, `Icon\r`, `Thumbs.db`, `desktop.ini`) and `._` sidecars paired with a log, lock file or listed metadata file in the same directory. These files do not count toward log size or affect restart deletion. Unknown files, subdirectories and links still block deletion.
+**In the DSH session log directory only**, the plugin preserves Finder and Explorer metadata (`.DS_Store`, `.localized`, `Icon\r`, `Thumbs.db`, `desktop.ini`) and `._` sidecars paired with a log, lock file or listed metadata file. These files do not count toward log size or affect restart deletion. Unknown files, subdirectories and links there still block deletion. This protection does not apply to a workspace folder you separately confirm emptying.
 
 Ordinary deletion preserves working files. Separately confirming folder cleanup also removes attachments, backups and exports inside that folder. The plugin does not seek out copies elsewhere.
 
@@ -138,7 +177,7 @@ For a source checkout, point the plugin manager at that directory and keep it in
 
 ### Compatibility and privacy
 
-This release targets the DSH `0.3.0-rc.3` Web/Desktop service and slot APIs and declares `^0.3.0-rc.3`. Log checks and locking use DSH's JSONL backend (Zstandard or uncompressed). Restart requests use the `json` key-value backend. Folder cleanup adds only a tree fingerprint to the request.
+1.5.0 declares `^0.3.0-rc.5 || 0.4.0-alpha.1`, with isolated integration tests against both named releases. It reads the registered path on 0.3 and default environment resources on 0.4. Only verifiable JSONL backends that support deletion are eligible (Zstandard or uncompressed). Restart requests use the `json` key-value backend. Workspace operations add a tree fingerprint and a removal flag, not paths or file contents. Back up DSH data before upgrading to 0.4 because its workspace migration affects rollback.
 
 Scan and delete entry points are restricted to an authenticated DSH owner and checked for same-origin requests. The plugin uploads no conversation content and makes no outbound network calls.
 

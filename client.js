@@ -20,14 +20,30 @@ window.__ModuleLoader__.load({
     const ROUTE_SCAN = '/dsh-purge-archived/scan'
     const ROUTE_CANCEL = '/dsh-purge-archived/cancel'
     const ROUTE_PREVIEW = '/dsh-purge-archived/workspace-preview'
+    const ROUTE_HISTORY = '/dsh-purge-archived/history'
     const PANEL_ID = 'purge-archived'
 
     const DICT = {
       en: {
         menuItem: 'Delete permanently…',
         panelLabel: 'Clean up archived chats',
+        historyScan: 'Check deleted chat residue', historyTitle: 'Deleted chat residue',
+        historyChecking: 'Checking cache, pins and workspace records…', historyRun: 'Clean reviewed records',
+        historyIndex: 'Sync search index', historyBusy: 'Cleaning up…',
+        historyBody: '{count} missing chats: {cache} cache entries, {pins} pins and {links} workspace links. Skipped during review: {skipped}.',
+        historyHint: 'Only confirmed missing chats. Existing chats, workspace files, shared attachments and temporary files are not removed. Review expires in five minutes.',
+        historyMore: 'Showing up to 100 entries. Check again after cleanup.',
+        historyIds: 'Review session IDs', historyNone: 'No eligible records.',
+        historyDone: 'Chats cleaned: {cleaned}. Changed or skipped: {skipped}. Incomplete: {failed}.',
+        historyExpired: 'Review expired or replaced. Check again.',
+        historyError: 'Could not verify cleanup. Check again before retrying.',
+        indexReady: 'DSH will also sync the entire local search index against its current chats. Large histories may take time.',
+        indexHint: 'After deletion DSH will try to sync its existing search index. Use the residue check for previously deleted chats.',
+        indexSynced: 'DSH synced its search index.', indexDisabled: 'Search is off. The index was not opened.',
+        indexUnused: 'No initialized search index to sync.', indexUnavailable: 'Index sync unavailable.',
+        indexFailed: 'Index sync did not finish. You can retry without deleting any chat.',
         pageTitle: 'Clean up archived conversations',
-        pageIntro: 'Deleting an archived chat removes its local log and records. Workspace files are kept unless you select a single chat and separately confirm clearing its folder.',
+        pageIntro: 'Files are kept by default. Select the last chat in a workspace on its own to review and confirm emptying its folder or deleting the entire workspace.',
         summary: '{archived} archived · {dangling} without a stored log · {size} on disk',
         refresh: 'Refresh',
         selectAll: 'Select all',
@@ -81,6 +97,16 @@ window.__ModuleLoader__.load({
         mixedConfirm: 'Confirm deletion',
         mixedBody: 'Delete {now} logs now and {later} on restart. Remove records only for {missing} chats without logs.',
         clearWork: 'Also empty the workspace folder',
+        removeWork: 'Also delete the root folder and remove the workspace from DSH',
+        removeTitle: 'Delete this workspace and all its files?',
+        removeNow: 'Permanently delete the last chat, the folder below and everything in it, and remove the workspace from DSH. This bypasses the recycle bin.',
+        removeLater: 'On the next full restart, permanently delete the last chat, this folder and all its contents, and remove the workspace from DSH. This bypasses the recycle bin. Undo before quitting.',
+        removeConfirm: 'Delete workspace and chat', removeDefer: 'Delete workspace and chat on restart',
+        removeDone: 'The chat, workspace folder and workspace registration were deleted.',
+        removePending: 'Chat and entire workspace pending deletion',
+        workMembers: 'Other chats remain in this workspace. Delete them first, then refresh and select the last chat alone.',
+        workMulti: 'This workspace has multiple folders. Only the chat can be deleted.',
+        workRegistry: 'The chat log and folder were deleted. Check the workspace list in DSH and remove any remaining registration before cleaning up the missing-log entry.',
         workHint: 'Includes hidden files and files that predate this chat. Review the folder before confirming.',
         workReview: 'Review files', workChecking: 'Checking folder…', workBack: 'Back',
         workTitle: 'Empty the entire workspace folder?',
@@ -136,8 +162,23 @@ window.__ModuleLoader__.load({
       zh: {
         menuItem: '永久删除…',
         panelLabel: '清理已归档对话',
+        historyScan: '检查已删除对话残留', historyTitle: '已删除对话残留',
+        historyChecking: '正在核对缓存、置顶和工作区记录…', historyRun: '清理已核对的残留',
+        historyIndex: '同步搜索索引', historyBusy: '正在清理…',
+        historyBody: '确认缺失的对话 {count} 条：投影缓存 {cache} 条、置顶记录 {pins} 条、工作区关联 {links} 条。检查时跳过 {skipped} 条。',
+        historyHint: '仅处理确认已不存在的对话，不删除现存对话、工作区文件、共享附件或临时文件。预览 5 分钟内有效。',
+        historyMore: '每次最多核对 100 条，清理后可再次检查。',
+        historyIds: '核对会话 ID', historyNone: '未发现可清理的记录。',
+        historyDone: '按对话统计：已清理 {cleaned} 条，状态变化或跳过 {skipped} 条，未完成 {failed} 条。',
+        historyExpired: '预览已过期或被替换，请重新检查。',
+        historyError: '无法核实清理结果，请重新检查后再操作。',
+        indexReady: '确认后还会请 DSH 根据现存对话同步整个本地搜索索引。历史记录较多时可能需要一些时间。',
+        indexHint: '删除后会尝试同步已有的搜索索引。以前删除的对话可单独检查残留。',
+        indexSynced: 'DSH 已同步搜索索引。', indexDisabled: '搜索已关闭，未打开索引。',
+        indexUnused: '没有已初始化的搜索索引可同步。', indexUnavailable: '当前无法同步搜索索引。',
+        indexFailed: '搜索索引未能同步。可再次检查，无需重复删除对话。',
         pageTitle: '清理已归档对话',
-        pageIntro: '删除归档对话会移除本地日志和登记记录。默认保留工作区文件。单独选择一个对话后，可另行确认清空对应的工作区文件夹。',
+        pageIntro: '默认只删除对话，保留工作区文件。单独选择工作区的最后一条对话后，可核对文件范围，再确认清空文件夹或删除整个工作区。',
         summary: '已归档 {archived} 个 · 无日志的无效条目 {dangling} 个 · 占用 {size}',
         refresh: '刷新',
         selectAll: '全选',
@@ -191,6 +232,16 @@ window.__ModuleLoader__.load({
         mixedConfirm: '确认删除',
         mixedBody: '立即删除 {now} 份日志，重启时删除 {later} 份日志。另有 {missing} 个无日志条目，仅清理登记记录。',
         clearWork: '同时清空工作区文件夹',
+        removeWork: '连同根目录一起删除，并从 DSH 移除该工作区',
+        removeTitle: '删除整个工作区和全部文件？',
+        removeNow: '将永久删除最后一条对话、以下根目录及其全部内容，并从 DSH 移除该工作区。文件不经过回收站。',
+        removeLater: '下次完整重启时，将永久删除最后一条对话、以下根目录及其全部内容，并从 DSH 移除该工作区。文件不经过回收站，退出前可撤销。',
+        removeConfirm: '删除工作区和对话', removeDefer: '重启时删除工作区和对话',
+        removeDone: '已删除对话、工作区目录及其全部文件，并移除工作区登记。',
+        removePending: '对话和整个工作区待重启删除',
+        workMembers: '该工作区还有其他对话。请先永久删除其余对话，刷新后单独选择最后一条。',
+        workMulti: '该工作区关联多个目录。为避免误删，只能删除对话。',
+        workRegistry: '对话日志和目录已删除，但未能确认工作区登记已移除。请先检查 DSH 工作区列表，移除残留登记后再清理无日志条目。',
         workHint: '包括隐藏文件和对话开始前已有的文件。下一步可核对范围。',
         workReview: '核对文件范围', workChecking: '正在核对目录…', workBack: '上一步',
         workTitle: '确认清空整个工作区文件夹？',
@@ -377,6 +428,9 @@ window.__ModuleLoader__.load({
 }
 .dsh-pa-copy:hover { background: var(--dsw-alias-bg-layer-2); }
 .dsh-pa-undo { margin-inline-start: 6px; font: inherit; border: 0; background: transparent; color: var(--dsw-alias-brand-primary); cursor: pointer; }
+.dsh-pa-history { padding: 6px 10px; margin: 0 0 14px; background: transparent; color: inherit; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer; }
+.dsh-pa-history:disabled { opacity: .5; cursor: default; }
+.dsh-pa-historyids { max-height: 160px; overflow: auto; user-select: text; }
 @media (max-width: 640px) {
   .dsh-pa-page { padding: 16px 10px; }
   .dsh-pa-row { grid-template-columns: 18px minmax(0, 1fr) auto 24px; gap: 6px; padding: 10px 8px; }
@@ -483,6 +537,7 @@ window.__ModuleLoader__.load({
 
     /** Map one Host result code onto localized copy. */
     const workspaceErrors = new Map([
+      ['WORKSPACE_MULTIPLE_DIRECTORIES', 'workMulti'], ['WORKSPACE_REGISTRY_INCOMPLETE', 'workRegistry'],
       ['WORKSPACE_SHARED', 'workShared'], ['WORKSPACE_PROTECTED', 'workProtected'],
       ['WORKSPACE_UNSAFE_ENTRY', 'workUnsafe'], ['WORKSPACE_UNVERIFIED', 'workUnverified'],
       ['WORKSPACE_TOO_LARGE', 'workLarge'], ['WORKSPACE_CHANGED', 'workChanged'],
@@ -585,7 +640,7 @@ window.__ModuleLoader__.load({
 
     function stateLabel(row) {
       if (row.problem) return copy('problem')
-      if (row.pending) return copy(row.pendingWorkspace ? 'workPending' : 'pending')
+      if (row.pending) return copy(row.pendingRemoval ? 'removePending' : row.pendingWorkspace ? 'workPending' : 'pending')
       if (row.live) return row.activity?.map(kind => copy(kind)).join(' · ') || copy('live')
       return row.resident ? copy('resident') : copy('inactive')
     }
@@ -606,6 +661,25 @@ window.__ModuleLoader__.load({
       else if (row.live) blocked = `${stateLabel(row)} · ${copy(row.activity?.includes('schedule') ? 'errSchedule' : 'errActive')}`
       else if (!selectableRow(row, data)) blocked = copy('errDefer')
       store.pending = { ...request, preparing: false, blocked, rows: row ? [row] : [] }
+      emit()
+    }
+
+    function searchStatus(state) {
+      return copy(({ ready: 'indexReady', synced: 'indexSynced', disabled: 'indexDisabled',
+        unused: 'indexUnused', failed: 'indexFailed' })[state] ?? 'indexUnavailable')
+    }
+
+    async function prepareHistory() {
+      const request = { ids: [], history: true, preparing: true }
+      setPending(request)
+      if (store.pending !== request) return
+      const plan = await postJson(ROUTE_HISTORY, { action: 'preview' })
+      if (store.pending !== request) return
+      let blocked
+      if (!plan.ok || !Array.isArray(plan.rows)) blocked = copy('historyError')
+      else if (!plan.token) blocked = `${copy('historyNone')} ${copy('historyBody', {
+        count: 0, cache: 0, pins: 0, links: 0, skipped: plan.skipped })} ${searchStatus(plan.search)}`
+      store.pending = { ...request, plan, preparing: false, blocked }
       emit()
     }
 
@@ -757,14 +831,17 @@ window.__ModuleLoader__.load({
       const missing = rows.filter(row => row.logFound === false).length
       const singleTitle = rows[0]?.title || request.title || ids[0] || translate(t, 'untitled')
       const blocked = request.preparing || request.blocked
-      const canClear = !blocked && !previous && request.ids.length === 1 && rows[0]?.logFound === true &&
+      const singleWorkspace = !blocked && !previous && request.ids.length === 1 && rows[0]?.logFound === true &&
         rows[0].inWorkspaces === 1 && Boolean(rows[0].header?.cwd)
+      const canClear = singleWorkspace && rows[0].workspaceMemberCount === 1
       const clearWork = canClear && work?.request === request
+      const removeWorkspace = clearWork && work.removeWorkspace === true
+      const scope = removeWorkspace ? { removeWorkspace: true } : {}
       const preview = clearWork ? work.preview : null
       const reviewing = clearWork && !preview
-      const switchWork = enabled => {
+      const switchWork = (enabled, removeWorkspace = false) => {
         if (store.busy) return
-        setWork(enabled ? { request } : null)
+        setWork(enabled ? { request, removeWorkspace } : null)
         setTypedName('')
         setError(null)
       }
@@ -780,15 +857,27 @@ window.__ModuleLoader__.load({
         setError(null)
         const controller = new AbortController()
         controllerRef.current = controller
-        if (reviewing) {
-          const plan = await postJson(ROUTE_PREVIEW, { sessionId: ids[0], restart: later === 1 }, controller.signal)
+        if (request.history) {
+          const outcome = await postJson(ROUTE_HISTORY, { action: 'clean', token: request.plan.token }, controller.signal)
           if (controller.signal.aborted || store.pending !== request) return
           store.busy = false
           setBusy(false)
-          if (!plan.ok || !plan.token || !plan.preview?.name || !plan.preview.path) {
+          const message = outcome.ok ? `${copy('historyDone', outcome)} ${searchStatus(outcome.search)}`
+            : copy(outcome.code === 'HISTORY_EXPIRED' ? 'historyExpired' : 'historyError')
+          store.pending = { ids: [], history: true, returnFocus: request.returnFocus, blocked: message }
+          bumpVersion()
+          return
+        }
+        if (reviewing) {
+          const plan = await postJson(ROUTE_PREVIEW, { sessionId: ids[0], restart: later === 1, ...scope }, controller.signal)
+          if (controller.signal.aborted || store.pending !== request) return
+          store.busy = false
+          setBusy(false)
+          if (!plan.ok || !plan.token || !plan.preview?.name || !plan.preview.path ||
+              (plan.preview.removeWorkspace === true) !== removeWorkspace) {
             setError(describeFailure(plan.ok ? { code: 'WORKSPACE_UNVERIFIED' } : plan, t))
           } else {
-            setWork({ request, preview: plan.preview, token: plan.token })
+            setWork({ request, preview: plan.preview, token: plan.token, removeWorkspace })
             setTypedName('')
           }
           return
@@ -801,7 +890,7 @@ window.__ModuleLoader__.load({
           ? { ok: false, code: 'UNSUPPORTED_SAFE_DELETE' }
           : capability && capability.ok !== true
             ? capability
-            : await requestPurge(ids, controller.signal, rows, preview ? { token: work.token, name: typedName } : undefined)
+            : await requestPurge(ids, controller.signal, rows, preview ? { token: work.token, name: typedName, ...scope } : undefined)
         if (controller.signal.aborted || store.pending !== request) return
         store.busy = false
         const retry = retryIds(ids, outcome)
@@ -809,16 +898,21 @@ window.__ModuleLoader__.load({
           ? outcome.results.filter(row => row?.ok === true && ids.includes(row.sessionId)) : []
         const deferred = (previous?.deferred ?? 0) + successes.filter(row => row.reason === 'deferred').length
         const refresh = previous?.refresh || successes.some(row => row.warnings?.length)
+        const syncIssue = outcome.search === 'failed' || outcome.search === 'unavailable'
+          ? outcome.search : outcome.search === 'synced' ? undefined : previous?.syncIssue
         const summary = [
-          successes.some(row => row.workspaceCleared) ? translate(t, 'workDone') : '',
-          successes.some(row => row.pendingWorkspace) ? translate(t, 'workPending') : '',
+          successes.some(row => row.workspaceRemoved) ? translate(t, 'removeDone') :
+            successes.some(row => row.workspaceCleared) ? translate(t, 'workDone') : '',
+          successes.some(row => row.pendingRemoval) ? translate(t, 'removePending') :
+            successes.some(row => row.pendingWorkspace) ? translate(t, 'workPending') : '',
           translate(t, 'resultCounts', { now: request.ids.length - retry.length - deferred, later: deferred, failed: retry.length }),
+          syncIssue ? searchStatus(syncIssue) : outcome.search ? searchStatus(outcome.search) : '',
           deferred ? translate(t, 'resultUndo') : '', refresh ? translate(t, 'resultRefresh') : '',
         ].filter(Boolean).join(' ')
-        setProgress({ request, retry, deferred, refresh, summary })
+        setProgress({ request, retry, deferred, refresh, summary, syncIssue })
         if (retry.length === 0) {
           setBusy(false)
-          if (deferred || refresh || preview) {
+          if (deferred || refresh || preview || syncIssue) {
             store.pending = { ...request, blocked: summary }
           } else setPending(null)
           bumpVersion()
@@ -847,12 +941,17 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const title = blocked ? translate(t, 'panelLabel') : preview ? translate(t, 'workTitle') : many
+      const history = request.history && !blocked ? request.plan : null
+      const title = request.history ? copy('historyTitle') : blocked ? translate(t, 'panelLabel') : preview ? translate(t, removeWorkspace ? 'removeTitle' : 'workTitle') : many
         ? translate(t, 'titleMany', { count })
         : translate(t, 'title')
       let body
-      if (request.preparing) body = translate(t, 'loading')
+      if (request.preparing) body = translate(t, request.history ? 'historyChecking' : 'loading')
       else if (request.blocked) body = request.blocked
+      else if (history) body = copy('historyBody', { count: history.rows.length, skipped: history.skipped,
+        cache: history.rows.filter(row => row.cache).length, pins: history.rows.filter(row => row.pin).length,
+        links: history.rows.reduce((sum, row) => sum + row.workspaces, 0) })
+      else if (preview && removeWorkspace) body = translate(t, later ? 'removeLater' : 'removeNow')
       else if (preview) body = translate(t, later ? 'workLater' : 'workNow')
       else if (many && missing > 0 && missing < count) {
         body = translate(t, 'mixedBody', { now: count - later - missing, later, missing })
@@ -867,7 +966,9 @@ window.__ModuleLoader__.load({
           : translate(t, 'body', { title: singleTitle })
       }
 
-      const action = busy ? (reviewing ? 'workChecking' : 'working')
+      const action = history ? (busy ? 'historyBusy' : history.rows.length ? 'historyRun' : 'historyIndex')
+        : busy ? (reviewing ? 'workChecking' : 'working')
+        : preview && removeWorkspace ? (later ? 'removeDefer' : 'removeConfirm')
         : preview ? (later ? 'workDefer' : 'workConfirm')
         : reviewing ? 'workReview'
         : later > 0 ? (later === count ? 'restartConfirm' : 'mixedConfirm')
@@ -904,11 +1005,24 @@ window.__ModuleLoader__.load({
               h('p', { className: 'dsh-pa-body', id: 'dsh-pa-dialog-description', 'aria-live': 'polite' }, body),
               !blocked && !preview && later > 0 ? h('p', { className: 'dsh-pa-notice' },
                 translate(t, missing ? 'pendingHint' : 'restartPlan', { now: count - later, later })) : null,
-              blocked || preview ? null : h('p', { className: 'dsh-pa-hint' }, translate(t, 'hint')),
+              blocked || preview ? null : h('p', { className: 'dsh-pa-hint' }, translate(t, history ? 'historyHint' : 'hint')),
+              history ? h(React.Fragment, null,
+                h('p', { className: 'dsh-pa-notice' }, searchStatus(history.search)),
+                history.more ? h('p', { className: 'dsh-pa-hint' }, copy('historyMore')) : null,
+                history.rows.length ? h('details', null, h('summary', { tabIndex: 0 }, copy('historyIds')),
+                  h('div', { className: 'dsh-pa-historyids' }, history.rows.map(row =>
+                    h('code', { className: 'dsh-pa-code', key: row.id }, row.id)))) : null,
+              ) : null,
+              singleWorkspace && rows[0].workspaceMemberCount > 1 ? h('p', { className: 'dsh-pa-notice' }, translate(t, 'workMembers')) : null,
               canClear && !preview ? h('label', { className: 'dsh-pa-work' },
                 h('input', { type: 'checkbox', checked: clearWork, className: 'dsh-pa-check', disabled: busy,
                   onChange: event => switchWork(event.target.checked) }),
                 h('span', null, translate(t, 'clearWork'), h('span', { className: 'dsh-pa-hint' }, translate(t, 'workHint'))),
+              ) : null,
+              reviewing ? h('label', { className: 'dsh-pa-work' },
+                h('input', { type: 'checkbox', checked: removeWorkspace, className: 'dsh-pa-check', disabled: busy,
+                  onChange: event => switchWork(true, event.target.checked) }),
+                h('span', null, translate(t, 'removeWork')),
               ) : null,
               preview ? h(React.Fragment, null,
                 h('div', { className: 'dsh-pa-scope' },
@@ -935,7 +1049,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   ref: cancelRef,
                   disabled: busy,
-                  onClick: preview ? () => switchWork(true) : close,
+                  onClick: preview ? () => switchWork(true, removeWorkspace) : close,
                 },
                 translate(t, request.blocked ? 'close' : preview ? 'workBack' : 'cancel'),
               ),
@@ -1336,7 +1450,8 @@ window.__ModuleLoader__.load({
             { className: 'dsh-pa-page-inner' },
             h('h1', { className: 'dsh-pa-page-title' }, copy('pageTitle')),
             h('p', { className: 'dsh-pa-page-intro' }, copy('pageIntro')),
-            h('p', { className: 'dsh-pa-page-intro' }, copy('batchLimit')),
+            h('p', { className: 'dsh-pa-page-intro' }, copy('batchLimit'), ' ', copy('indexHint')),
+            h('button', { type: 'button', className: 'dsh-pa-history', disabled: locked, onClick: prepareHistory }, copy('historyScan')),
             entries.some(row => row.pending) ? h('p', { role: 'status', className: 'dsh-pa-notice' }, copy('pendingHint')) : null,
             entries.some(row => row.resident && !row.live && !row.pending) ? h('p', { className: 'dsh-pa-notice' },
               copy(data.deferAvailable ? 'restartHint' : 'errDefer')) : null,
