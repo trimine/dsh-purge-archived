@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
     const ROUTE_CANCEL = '/dsh-purge-archived/cancel'
     const ROUTE_PREVIEW = '/dsh-purge-archived/workspace-preview'
     const ROUTE_HISTORY = '/dsh-purge-archived/history'
+    const ROUTE_EMPTY_WORKSPACES = '/dsh-purge-archived/empty-workspaces'
     const PANEL_ID = 'purge-archived'
 
     const DICT = {
@@ -31,9 +32,11 @@ window.__ModuleLoader__.load({
         historyChecking: 'Checking cache, pins and workspace records…', historyRun: 'Clean reviewed records',
         historyIndex: 'Sync search index', historyBusy: 'Cleaning up…',
         historyBody: '{count} missing chats: {cache} cache entries, {pins} pins and {links} workspace links. Skipped during review: {skipped}.',
-        historyHint: 'Only confirmed missing chats. Existing chats, workspace files, shared attachments and temporary files are not removed. Review expires in five minutes.',
+        historyOrphansBody: '{count} orphan subagent/derived session logs ({size}) whose parent chats were already deleted. Skipped during review: {skipped}.',
+        historyHint: 'Only confirmed missing-chat records and orphan subagent/derived logs from deleted chats. Surviving primary chats, workspace files, shared attachments and temporary files are not removed. Review expires in five minutes.',
         historyMore: 'Showing up to 100 entries. Check again after cleanup.',
         historyIds: 'Review session IDs', historyNone: 'No eligible records.',
+        historyOrphans: 'Also found {count} orphan subagent/derived session logs ({size}) whose parent chats were already deleted. Their log files will be removed.',
         historyDone: 'Chats cleaned: {cleaned}. Changed or skipped: {skipped}. Incomplete: {failed}.',
         historyExpired: 'Review expired or replaced. Check again.',
         historyError: 'Could not verify cleanup. Check again before retrying.',
@@ -72,7 +75,7 @@ window.__ModuleLoader__.load({
         confirm: 'Delete permanently',
         confirmMany: 'Delete {count}',
         working: 'Deleting…',
-        errUnsafeDelete: 'Deletion is unavailable in this DSH build, so nothing was deleted.',
+        errUnsafeDelete: 'Deletion is unavailable with this DSH build or session storage backend, so nothing was deleted.',
         errNotArchived: 'This conversation is no longer archived, so nothing was deleted.',
         errInvalidId: 'A conversation id was rejected, so nothing was deleted.',
         errLive: 'DSH still holds this conversation open. Refresh the cleanup page to review deletion on restart.',
@@ -93,6 +96,7 @@ window.__ModuleLoader__.load({
         undoLabel: 'Cancel deletion of {title}',
         restartHint: 'DSH keeps idle conversations open. You can mark them for deletion on the next full restart and undo the request here before quitting.',
         restartPlan: 'Delete now: {now}. Delete on next DSH startup: {later}. You can undo pending deletions on the cleanup page before quitting. Changed logs are skipped. Requests expire in 7 days.',
+        restartPlanOnly: 'Delete on next DSH startup: {later}. You can undo pending deletions on the cleanup page before quitting. Changed logs are skipped. Requests expire in 7 days.',
         restartConfirm: 'Delete on restart',
         mixedConfirm: 'Confirm deletion',
         mixedBody: 'Delete {now} logs now and {later} on restart. Remove records only for {missing} chats without logs.',
@@ -117,12 +121,46 @@ window.__ModuleLoader__.load({
         workType: 'Type “{name}” to confirm', workConfirm: 'Delete chat and files', workDefer: 'Delete both on restart',
         workDone: 'Chat deleted and workspace folder emptied.', workPending: 'Chat and files pending deletion',
         workShared: 'Another chat or workspace uses this folder. Only the chat can be removed.',
+        workSharedWorkspaces: 'Overlaps with other registered workspaces ({names}). Only the chat can be removed.',
+        workSharedOrphans: '{count} orphan subagent/derived session logs from deleted chats still point to this folder. Run “Check deleted chat residue” to clean them up first.',
+        workSharedOwnSubagents: 'This chat itself has {count} subagent/derived session logs pointing to this folder. Delete this chat first, run “Check deleted chat residue” to clean up those orphaned logs, then use “Clean up empty workspaces”.',
+        workSharedSubagents: '{orphans} orphan subagent logs from deleted chats and {own} subagent logs from this chat still point to this folder. Run “Check deleted chat residue” and delete the chat first, then use “Clean up empty workspaces”.',
+        workSharedSessions: '{count} other session logs or open sessions still point to this folder. Only the chat can be removed.',
+        workSharedMixed: '{other} other sessions and {orphans} orphan subagent logs still point to this folder. Clean up residue and remove remaining sessions first.',
         workProtected: 'This folder is protected. Only the chat can be removed.',
         workUnsafe: 'The folder contains a link, a mount or an unsupported entry. Its contents were kept.',
         workUnverified: 'Could not verify a dedicated workspace for this chat. Its files will be kept.',
         workChanged: 'The preview expired or the folder changed. Review the folder again.',
         workLarge: 'Folder exceeds the preview limit of 20,000 entries or 64 levels. Its contents were kept.',
         workPartial: 'The chat log was deleted. Folder cleanup stopped and some files may remain. Check the folder before cleaning up the missing-log entry.',
+        workResidue: 'Hidden deleted-chat links remain in this workspace. Run “Check deleted chat residue” first.',
+        emptyWsScan: 'Clean up empty workspaces',
+        emptyWsTitle: 'Clean up empty workspaces',
+        emptyWsChecking: 'Checking workspaces with no conversations…',
+        emptyWsNone: 'No empty workspaces found.',
+        emptyWsIntro: 'Select a workspace with no conversations to review and empty its folder, or remove the workspace completely. Files are permanently deleted and bypass the recycle bin.',
+        emptyWsNoEligible: 'Empty workspaces were found, but none are currently eligible for cleanup.',
+        emptyWsError: 'Could not inspect empty workspaces. Try again.',
+        emptyWsClearTitle: 'Empty this workspace folder?',
+        emptyWsRemoveTitle: 'Delete this empty workspace and all its files?',
+        emptyWsClearBody: 'All files and subfolders in this folder will be permanently deleted. The empty root folder and DSH workspace registration will remain. This bypasses the recycle bin.',
+        emptyWsRemoveBody: 'The folder below, all of its contents, and its DSH workspace registration will be permanently deleted. This bypasses the recycle bin.',
+        emptyWsClearConfirm: 'Empty folder',
+        emptyWsRemoveConfirm: 'Delete workspace',
+        emptyWsClearDone: 'The workspace folder was emptied.',
+        emptyWsRemoveDone: 'The workspace folder and its DSH registration were deleted.',
+        emptyWsPartial: 'Folder cleanup stopped and some files may remain. Check the folder before retrying.',
+        emptyWsRegistry: 'The workspace folder was deleted, but DSH registration removal could not be confirmed. Check the workspace list in DSH.',
+        emptyWsWorking: 'Cleaning up workspace…',
+        emptyWsMulti: 'This workspace has multiple folders and cannot be cleaned up automatically.',
+        emptyWsShared: 'Another chat or workspace still uses this folder.',
+        emptyWsSharedWorkspaces: 'Overlaps with other registered workspaces ({names}), so this folder cannot be cleaned up.',
+        emptyWsSharedOrphans: '{count} orphan subagent/derived session logs from deleted chats still point to this folder. Run “Check deleted chat residue” first.',
+        emptyWsSharedSessions: '{count} other session logs or open sessions still point to this folder.',
+        emptyWsSharedMixed: '{other} other sessions and {orphans} orphan subagent logs still point to this folder.',
+        emptyWsProtected: 'This folder is protected and cannot be cleaned up.',
+        emptyWsUnverified: 'Could not verify this workspace folder for cleanup.',
+        emptyWsRetryReview: 'Close this dialog and check empty workspaces again before retrying.',
         retryReview: 'Close this dialog and review the refreshed list before trying again.',
         resultCounts: 'Deleted: {now}. Pending restart: {later}. Unconfirmed or failed: {failed}.',
         resultUndo: 'Only pending requests can be undone. Open Clean up archived chats before quitting DSH to cancel them.',
@@ -158,6 +196,23 @@ window.__ModuleLoader__.load({
         inactive: 'Not running',
         archivedYes: 'Archived',
         archivedNo: 'Workspace residue only',
+        searchPlaceholder: 'Filter by title, workspace, or session ID…',
+        searchLabel: 'Filter archived conversations',
+        filterLabel: 'Filter by status',
+        filterAll: 'All statuses',
+        filterReady: 'Delete now',
+        filterResident: 'Idle · loaded',
+        filterPending: 'Pending restart',
+        filterDangling: 'No log',
+        filterBlocked: 'Active or failed',
+        sortLabel: 'Sort archived conversations',
+        sortUpdated: 'Sort: Last activity',
+        sortSize: 'Sort: Largest first',
+        sortWorkspace: 'Sort: Workspace',
+        filterCount: 'Showing {shown} of {total}',
+        filterEmpty: 'No conversations match the current filter.',
+        filterReset: 'Reset filter',
+        noWorkspace: 'No workspace',
       },
       zh: {
         menuItem: '永久删除…',
@@ -166,9 +221,11 @@ window.__ModuleLoader__.load({
         historyChecking: '正在核对缓存、置顶和工作区记录…', historyRun: '清理已核对的残留',
         historyIndex: '同步搜索索引', historyBusy: '正在清理…',
         historyBody: '确认缺失的对话 {count} 条：投影缓存 {cache} 条、置顶记录 {pins} 条、工作区关联 {links} 条。检查时跳过 {skipped} 条。',
-        historyHint: '仅处理确认已不存在的对话，不删除现存对话、工作区文件、共享附件或临时文件。预览 5 分钟内有效。',
+        historyOrphansBody: '发现 {count} 条父对话已删除的孤立子代理/派生会话日志（共 {size}），确认后将删除这些日志文件及关联缓存。检查时跳过 {skipped} 条。',
+        historyHint: '仅处理已删除对话的残留记录及父对话已删除的孤立子代理日志，不删除现存主对话、工作区文件、共享附件或临时文件。预览 5 分钟内有效。',
         historyMore: '每次最多核对 100 条，清理后可再次检查。',
         historyIds: '核对会话 ID', historyNone: '未发现可清理的记录。',
+        historyOrphans: '另发现 {count} 条父对话已删除的孤立子代理/派生会话日志（共 {size}），确认后将一并删除这些日志文件。',
         historyDone: '按对话统计：已清理 {cleaned} 条，状态变化或跳过 {skipped} 条，未完成 {failed} 条。',
         historyExpired: '预览已过期或被替换，请重新检查。',
         historyError: '无法核实清理结果，请重新检查后再操作。',
@@ -207,7 +264,7 @@ window.__ModuleLoader__.load({
         confirm: '永久删除',
         confirmMany: '删除 {count} 个',
         working: '正在删除…',
-        errUnsafeDelete: '当前 DSH 版本不支持删除，未删除任何数据。',
+        errUnsafeDelete: '当前 DSH 版本或会话存储后端不支持删除，未删除任何数据。',
         errNotArchived: '该对话已不在归档中，未删除任何内容。',
         errInvalidId: '对话 id 未通过校验，未删除任何内容。',
         errLive: 'DSH 仍加载着该对话，请刷新清理面板后选择重启时删除。',
@@ -228,6 +285,7 @@ window.__ModuleLoader__.load({
         undoLabel: '撤销删除“{title}”',
         restartHint: 'DSH 仍加载着部分空闲对话。可选择在下次完整重启时删除，退出前可在这里撤销。',
         restartPlan: '立即删除 {now} 个，下次启动 DSH 时删除 {later} 个。退出前可在清理面板撤销待删除项。日志有变化会跳过，请求 7 天后过期。',
+        restartPlanOnly: '将在下次启动 DSH 时删除 {later} 个。退出前可在清理面板撤销，日志有变化会跳过，请求 7 天后过期。',
         restartConfirm: '下次启动时删除',
         mixedConfirm: '确认删除',
         mixedBody: '立即删除 {now} 份日志，重启时删除 {later} 份日志。另有 {missing} 个无日志条目，仅清理登记记录。',
@@ -252,12 +310,46 @@ window.__ModuleLoader__.load({
         workType: '输入文件夹名“{name}”以确认', workConfirm: '删除对话并清空文件', workDefer: '重启时删除对话和文件',
         workDone: '已删除对话并清空工作区文件夹。', workPending: '对话和文件待重启删除',
         workShared: '其他对话或工作区也在使用该目录。只能删除对话。',
+        workSharedWorkspaces: '与其他已登记工作区（{names}）目录重叠，只能删除对话。',
+        workSharedOrphans: '仍有 {count} 条已删对话留下的孤立子代理/派生会话日志指向该目录。请先运行「检查已删除对话残留」清理它们，再回来清空或移除工作区。',
+        workSharedOwnSubagents: '该对话自身留有 {count} 条子代理/派生会话日志指向该目录。请先仅删除该对话，再运行「检查已删除对话残留」清理孤立子代理日志，最后通过「清理空工作区」清空或移除工作区。',
+        workSharedSubagents: '仍有 {orphans} 条已删对话的孤立子代理日志及 {own} 条本对话自身的子代理日志指向该目录。请先清理残留并删除该对话，再通过「清理空工作区」清理目录。',
+        workSharedSessions: '仍有 {count} 条其他会话日志或打开中的会话指向该目录，只能删除对话。',
+        workSharedMixed: '仍有 {other} 条其他会话及 {orphans} 条孤立子代理日志指向该目录，请先清理残留并移除其余会话。',
         workProtected: '该目录受保护。只能删除对话。',
         workUnsafe: '目录中含有链接、挂载点或不支持的条目。已保留文件。',
         workUnverified: '无法确认此对话独占一个工作区，将保留工作区文件。',
         workChanged: '预览已过期或文件夹有变化，请重新核对。',
         workLarge: '目录超过 2 万个条目或 64 层的预览上限，已保留文件。',
         workPartial: '对话日志已删除，清空文件夹时中断，部分文件可能仍在。请先检查目录，再清理无日志条目。',
+        workResidue: '该工作区仍有已删除对话的隐藏关联，请先运行「检查已删除对话残留」。',
+        emptyWsScan: '清理空工作区',
+        emptyWsTitle: '清理空工作区',
+        emptyWsChecking: '正在检查无对话的工作区…',
+        emptyWsNone: '未发现无对话的空工作区。',
+        emptyWsIntro: '选择一个已无对话的工作区，核对文件范围后可清空其文件夹，或连同根目录和 DSH 登记一起移除。文件将永久删除且不经过回收站。',
+        emptyWsNoEligible: '发现了无对话的工作区，但当前均不符合安全清理条件。',
+        emptyWsError: '无法检查空工作区，请稍后重试。',
+        emptyWsClearTitle: '确认清空该工作区文件夹？',
+        emptyWsRemoveTitle: '删除整个空工作区和全部文件？',
+        emptyWsClearBody: '将永久删除以下文件夹内的全部内容，仅保留空的根目录和 DSH 工作区登记。文件不经过回收站。',
+        emptyWsRemoveBody: '将永久删除以下根目录及其全部内容，并从 DSH 移除该工作区登记。文件不经过回收站。',
+        emptyWsClearConfirm: '清空文件夹',
+        emptyWsRemoveConfirm: '删除工作区',
+        emptyWsClearDone: '已清空工作区文件夹。',
+        emptyWsRemoveDone: '已删除工作区目录及其全部文件，并移除工作区登记。',
+        emptyWsPartial: '清空文件夹时中断，部分文件可能仍在。请先检查目录再重试。',
+        emptyWsRegistry: '工作区目录已删除，但未能确认工作区登记已移除。请检查 DSH 工作区列表。',
+        emptyWsWorking: '正在清理工作区…',
+        emptyWsMulti: '该工作区关联多个目录，为避免误删无法清理。',
+        emptyWsShared: '其他对话或工作区仍在使用该目录，无法清理。',
+        emptyWsSharedWorkspaces: '与其他已登记工作区（{names}）目录重叠，无法清理。',
+        emptyWsSharedOrphans: '仍有 {count} 条已删对话留下的孤立子代理/派生会话日志指向该目录。请先运行「检查已删除对话残留」清理它们。',
+        emptyWsSharedSessions: '仍有 {count} 条其他会话日志或打开中的会话指向该目录，无法清理。',
+        emptyWsSharedMixed: '仍有 {other} 条其他会话及 {orphans} 条孤立子代理日志指向该目录，无法清理。',
+        emptyWsProtected: '该目录受保护，无法清理。',
+        emptyWsUnverified: '无法核实该工作区目录，暂不可清理。',
+        emptyWsRetryReview: '请关闭弹窗并重新点击「清理空工作区」核对后再试。',
         retryReview: '请关闭弹窗，核对刷新后的列表再操作。',
         resultCounts: '已删除 {now} 个，待重启删除 {later} 个，失败或未确认 {failed} 个。',
         resultUndo: '只有待重启删除的请求可以撤销。请在退出 DSH 前到「清理已归档对话」中操作。',
@@ -293,19 +385,50 @@ window.__ModuleLoader__.load({
         inactive: '未运行',
         archivedYes: '已归档',
         archivedNo: '仅工作区残留',
+        searchPlaceholder: '搜索标题、工作区或会话 ID…',
+        searchLabel: '筛选已归档对话',
+        filterLabel: '按状态筛选',
+        filterAll: '全部状态',
+        filterReady: '可立即删除',
+        filterResident: '空闲 · 已加载',
+        filterPending: '待重启删除',
+        filterDangling: '日志已丢失',
+        filterBlocked: '活动或异常',
+        sortLabel: '排序方式',
+        sortUpdated: '排序：最近活动',
+        sortSize: '排序：占用从大到小',
+        sortWorkspace: '排序：按工作区',
+        filterCount: '显示 {shown} / {total} 条',
+        filterEmpty: '没有符合当前筛选条件的对话。',
+        filterReset: '重置筛选',
+        noWorkspace: '无工作区',
       },
     }
 
-    const CSS = `
-.dsh-pa-menu-item {
-  display: flex; align-items: center; box-sizing: border-box; width: 100%;
-  margin: 4px 0 0; padding: 7px 10px; border: 0;
-  border-top: 1px solid var(--dsw-alias-border-l1);
-  background: transparent; color: var(--dsw-alias-state-error-primary);
-  font: inherit; font-size: 13px; line-height: 18px; text-align: left; cursor: pointer;
+    const MENU_CSS = `
+.dsh-pa-menu-sep {
+  height: 0.5px; margin: 3px 8px; background: var(--dsw-alias-border-l2);
 }
-.dsh-pa-menu-item:hover { background: var(--dsw-alias-bg-layer-2); }
-.dsh-pa-menu-item:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.dsh-pa-menu-item {
+  display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: 100%;
+  min-height: 34px; margin: 0; padding: 6px 8px; border: 0;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: transparent; color: var(--dsw-alias-state-error-primary);
+  font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer;
+}
+.dsh-pa-menu-item svg { flex: none; width: 14px; height: 14px; }
+@media (hover: hover) {
+  .dsh-pa-menu-item:hover {
+    background: var(--dsw-alias-interactive-bg-hover-danger, color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent));
+  }
+}
+.dsh-pa-menu-item:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover-danger, color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent));
+  outline: none;
+}
+`
+
+    const DIALOG_CSS = `
 .dsh-pa-backdrop {
   position: fixed; inset: 0; z-index: 1000; box-sizing: border-box;
   display: flex; align-items: center; justify-content: center; pointer-events: auto;
@@ -339,23 +462,69 @@ window.__ModuleLoader__.load({
 .dsh-pa-actions .dsh-pa-danger { border-color: transparent; color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, currentColor 10%, transparent); font-weight: 500; }
 .dsh-pa-actions button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 15%, transparent); }
 .dsh-pa-actions button:disabled { opacity: .45; cursor: not-allowed; }
-.dsh-pa-dialog :is(input, button):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsh-pa-dialog :is(input, button, summary):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsh-pa-dialog progress { width: 100%; accent-color: var(--dsw-alias-brand-primary); }
+.dsh-pa-check { width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
 .dsh-pa-work { display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; padding: 14px 0 2px; border-top: 1px solid var(--dsw-alias-border-l1); cursor: pointer; }
 .dsh-pa-work input { flex: none; margin: 4px 0 0; }
 .dsh-pa-work .dsh-pa-hint { display: block; margin-top: 2px; }
 .dsh-pa-scope { border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 8px; padding: 12px; margin: 14px 0; }
 .dsh-pa-scope code { display: block; white-space: pre-wrap; font-size: 13px; user-select: text; margin-bottom: 4px; }
 .dsh-pa-name { display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; margin: 6px 0 4px; font: inherit; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; color: inherit; background: var(--dsw-alias-bg-layer-1); }
+.dsh-pa-code {
+  display: block; overflow-wrap: anywhere; user-select: text;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px; color: var(--dsw-alias-label-secondary);
+}
+.dsh-pa-historyids { max-height: 160px; overflow: auto; user-select: text; }
+.dsh-pa-wslist { list-style: none; margin: 12px 0 0; padding: 0; max-height: 220px; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+.dsh-pa-wsitem { padding: 8px 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.dsh-pa-wsitem:first-child { border-top: 0; }
+.dsh-pa-wsitem:not(.dsh-pa-wsitem-disabled):hover, .dsh-pa-wsitem-selected { background: var(--dsw-alias-bg-layer-2); }
+.dsh-pa-wslabel { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.dsh-pa-wslabel input { flex: none; margin: 2px 0 0; }
+.dsh-pa-wsitem-disabled .dsh-pa-wslabel { cursor: not-allowed; }
+.dsh-pa-wsitem-disabled .dsh-pa-wstitle, .dsh-pa-wsitem-disabled input { opacity: .65; }
+.dsh-pa-wsinfo { min-width: 0; flex: 1 1 auto; }
+.dsh-pa-wstitle { display: block; font-size: 13px; font-weight: 500; line-height: 18px; }
+.dsh-pa-inline-actions { margin: 10px 0 2px; display: flex; flex-wrap: wrap; gap: 8px; }
+.dsh-pa-inline-btn {
+  box-sizing: border-box; min-height: 30px; padding: 4px 10px; border-radius: var(--dsw-radius-md, 8px);
+  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+}
+.dsh-pa-inline-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+.dsh-pa-inline-btn:disabled { opacity: .45; cursor: not-allowed; }
 @media (max-width: 440px) {
   .dsh-pa-backdrop { padding-inline: 12px; }
   .dsh-pa-actions { flex-direction: column-reverse; padding: 16px; }
   .dsh-pa-content { padding: 18px 16px 0; }
 }
-.dsh-pa-btn { font: inherit; font-size: 13px; }
+`
+
+    const PAGE_CSS = `
 .dsh-pa-page { height: 100%; overflow: auto; box-sizing: border-box; padding: 28px 24px 40px; }
 .dsh-pa-page-inner { max-width: 900px; margin: 0 auto; }
-.dsh-pa-page-title { margin: 0 0 6px; font-size: 20px; font-weight: 600; line-height: 28px; }
+.dsh-pa-page-title { margin: 0 0 6px; font-size: 20px; font-weight: 600; line-height: 28px; color: var(--dsw-alias-label-primary); }
 .dsh-pa-page-intro { margin: 0 0 18px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
+.dsh-pa-error { margin: 8px 0; overflow-wrap: anywhere; color: var(--dsw-alias-state-error-primary); font-size: 13px; line-height: 20px; }
+.dsh-pa-notice { margin: 8px 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
+.dsh-pa-btn {
+  box-sizing: border-box; height: 28px; padding: 0 12px; border-radius: var(--dsw-radius-md, 8px);
+  border: 1px solid var(--dsw-alias-border-l2); background: transparent;
+  color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; cursor: pointer;
+}
+.dsh-pa-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+.dsh-pa-btn:disabled { opacity: .45; cursor: not-allowed; }
+.dsh-pa-btn-danger {
+  border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary);
+}
+.dsh-pa-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); }
+.dsh-pa-btn-warn {
+  border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); font-weight: 600;
+}
+.dsh-pa-btn-warn:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); }
+.dsh-pa-page :is(button, input, select):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .dsh-pa-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1);
@@ -364,6 +533,21 @@ window.__ModuleLoader__.load({
 }
 .dsh-pa-toolbar-spacer { flex: 1 1 auto; }
 .dsh-pa-summary { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.dsh-pa-controls {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 8px 14px; border: 1px solid var(--dsw-alias-border-l1); border-bottom: 0;
+  background: var(--dsw-alias-bg-layer-1);
+}
+.dsh-pa-search {
+  flex: 1 1 220px; min-width: 140px; height: 28px; padding: 0 10px; box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px;
+}
+.dsh-pa-select {
+  height: 28px; padding: 0 8px; box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; cursor: pointer;
+}
 .dsh-pa-list {
   margin: 0; padding: 0; list-style: none;
   border: 1px solid var(--dsw-alias-border-l1); border-radius: 0 0 10px 10px;
@@ -382,8 +566,16 @@ window.__ModuleLoader__.load({
   display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--dsw-alias-label-primary);
 }
+.dsh-pa-row-sub {
+  display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 2px;
+}
+.dsh-pa-ws-tag {
+  flex: 0 1 auto; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 17px;
+  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary);
+}
 .dsh-pa-row-id {
-  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 1 1 auto; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--dsw-alias-label-secondary); font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -395,8 +587,14 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-state-warn-primary);
 }
 .dsh-pa-badge-info { border-color: var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); }
-.dsh-pa-empty { padding: 40px 16px; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.dsh-pa-empty {
+  padding: 40px 16px; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 13px;
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: 0 0 10px 10px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+.dsh-pa-empty-action { margin-top: 10px; }
 .dsh-pa-check { width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
+.dsh-pa-check:disabled { cursor: not-allowed; }
 .dsh-pa-item { border-top: 1px solid var(--dsw-alias-border-l1); }
 .dsh-pa-item:first-child { border-top: 0; }
 .dsh-pa-item .dsh-pa-row { border-top: 0; }
@@ -416,7 +614,7 @@ window.__ModuleLoader__.load({
 .dsh-pa-detail dt { color: var(--dsw-alias-label-secondary); }
 .dsh-pa-detail dd { margin: 0; min-width: 0; color: var(--dsw-alias-label-primary); }
 .dsh-pa-code {
-  display: block; overflow-wrap: anywhere;
+  display: block; overflow-wrap: anywhere; user-select: text;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px; color: var(--dsw-alias-label-secondary);
 }
@@ -427,10 +625,20 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; cursor: pointer;
 }
 .dsh-pa-copy:hover { background: var(--dsw-alias-bg-layer-2); }
-.dsh-pa-undo { margin-inline-start: 6px; font: inherit; border: 0; background: transparent; color: var(--dsw-alias-brand-primary); cursor: pointer; }
-.dsh-pa-history { padding: 6px 10px; margin: 0 0 14px; background: transparent; color: inherit; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer; }
-.dsh-pa-history:disabled { opacity: .5; cursor: default; }
-.dsh-pa-historyids { max-height: 160px; overflow: auto; user-select: text; }
+.dsh-pa-undo {
+  margin-inline-start: 6px; padding: 1px 4px; border-radius: 4px;
+  font: inherit; border: 0; background: transparent; color: var(--dsw-alias-brand-primary); cursor: pointer;
+}
+.dsh-pa-undo:hover:not(:disabled) { text-decoration: underline; }
+.dsh-pa-undo:disabled { opacity: .45; cursor: not-allowed; }
+.dsh-pa-history {
+  padding: 6px 10px; margin: 0; background: transparent; color: var(--dsw-alias-label-primary);
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.dsh-pa-utility-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
+.dsh-pa-history:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+.dsh-pa-history:disabled { opacity: .45; cursor: not-allowed; }
 @media (max-width: 640px) {
   .dsh-pa-page { padding: 16px 10px; }
   .dsh-pa-row { grid-template-columns: 18px minmax(0, 1fr) auto 24px; gap: 6px; padding: 10px 8px; }
@@ -442,10 +650,13 @@ window.__ModuleLoader__.load({
 
     const MAX_BATCH = 500
     const REQUEST_TIMEOUT_MS = 60000
+    const LONG_TIMEOUT_MS = 180000
     let localeService
+    let boundTranslator
+    const fallbackLocale = { active: 'en' }
     const localeId = () => localeService?.getLocale().active ?? 'en'
-    const localeSubscribe = (listener) => localeService.subscribe(listener)
-    const localeSnapshot = () => localeService.getLocale()
+    const localeSubscribe = (listener) => (localeService ? localeService.subscribe(listener) : () => {})
+    const localeSnapshot = () => (localeService ? localeService.getLocale() : fallbackLocale)
     function useLocale() {
       React.useSyncExternalStore(localeSubscribe, localeSnapshot, localeSnapshot)
     }
@@ -473,7 +684,7 @@ window.__ModuleLoader__.load({
 
     /** Copy without a translator (panel label thunks and page chrome). */
     function copy(key, vars) {
-      return translate(localeService?.bind(NS), key, vars)
+      return translate(boundTranslator, key, vars)
     }
 
     function formatBytes(bytes) {
@@ -500,6 +711,7 @@ window.__ModuleLoader__.load({
     // One pending request plus a data revision shared by the menu row, the
     // dialog, and the cleanup page.
     const store = { pending: null, version: 0, busy: false, deletionAvailable: undefined }
+    let prepareController = null
     const listeners = new Set()
     function emit() {
       for (const listener of [...listeners]) listener()
@@ -512,6 +724,10 @@ window.__ModuleLoader__.load({
     }
     function setPending(next) {
       if (store.busy || (next && store.pending)) return
+      if (!next && prepareController) {
+        prepareController.abort()
+        prepareController = null
+      }
       if (next) next.returnFocus = document.activeElement
       store.pending = next
       emit()
@@ -542,10 +758,43 @@ window.__ModuleLoader__.load({
       ['WORKSPACE_UNSAFE_ENTRY', 'workUnsafe'], ['WORKSPACE_UNVERIFIED', 'workUnverified'],
       ['WORKSPACE_TOO_LARGE', 'workLarge'], ['WORKSPACE_CHANGED', 'workChanged'],
       ['WORKSPACE_CONFIRMATION_REQUIRED', 'workChanged'], ['WORKSPACE_INCOMPLETE', 'workPartial'],
+      ['WORKSPACE_RESIDUE', 'workResidue'],
       ['CANCEL_FAILED', 'errCancel'],
     ])
-    function describeFailure(result, t) {
+    const emptyWsErrors = new Map([
+      ['WORKSPACE_MULTIPLE_DIRECTORIES', 'emptyWsMulti'], ['WORKSPACE_REGISTRY_INCOMPLETE', 'emptyWsRegistry'],
+      ['WORKSPACE_SHARED', 'emptyWsShared'], ['WORKSPACE_PROTECTED', 'emptyWsProtected'],
+      ['WORKSPACE_UNVERIFIED', 'emptyWsUnverified'], ['WORKSPACE_INCOMPLETE', 'emptyWsPartial'],
+    ])
+    function describeFailure(result, t, emptyWs = false) {
       const code = result?.code
+      if (code === 'WORKSPACE_SHARED' && result?.detail && typeof result.detail === 'object') {
+        const d = result.detail
+        if (d.kind === 'workspaces' && Array.isArray(d.workspaces) && d.workspaces.length > 0) {
+          const listed = d.workspaces.map(w => w.title || w.id).join('、')
+          const names = d.count > d.workspaces.length ? `${listed} (+${d.count - d.workspaces.length})` : listed
+          return translate(t, emptyWs ? 'emptyWsSharedWorkspaces' : 'workSharedWorkspaces', { names })
+        }
+        if (d.kind === 'orphan-subagents' && typeof d.orphanCount === 'number' && d.orphanCount > 0) {
+          return translate(t, emptyWs ? 'emptyWsSharedOrphans' : 'workSharedOrphans', { count: d.orphanCount })
+        }
+        if (d.kind === 'own-subagents' && typeof d.ownSubagentCount === 'number' && d.ownSubagentCount > 0) {
+          return translate(t, 'workSharedOwnSubagents', { count: d.ownSubagentCount })
+        }
+        if (d.kind === 'subagents' && typeof d.orphanCount === 'number' && typeof d.ownSubagentCount === 'number') {
+          return translate(t, 'workSharedSubagents', { orphans: d.orphanCount, own: d.ownSubagentCount })
+        }
+        if (d.kind === 'sessions' && typeof d.otherCount === 'number') {
+          const subCount = (d.orphanCount || 0) + (d.ownSubagentCount || 0)
+          if (subCount > 0) {
+            return translate(t, emptyWs ? 'emptyWsSharedMixed' : 'workSharedMixed', { other: d.otherCount, orphans: subCount })
+          }
+          if (d.otherCount > 0) {
+            return translate(t, emptyWs ? 'emptyWsSharedSessions' : 'workSharedSessions', { count: d.otherCount })
+          }
+        }
+      }
+      if (emptyWs && emptyWsErrors.has(code)) return translate(t, emptyWsErrors.get(code))
       if (workspaceErrors.has(code)) return translate(t, workspaceErrors.get(code))
       if (code === 'UNSUPPORTED_SAFE_DELETE') return translate(t, 'errUnsafeDelete')
       if (code === 'NOT_ARCHIVED') return translate(t, 'errNotArchived')
@@ -561,13 +810,15 @@ window.__ModuleLoader__.load({
       if (code === 'LOG_STILL_PRESENT' || code === 'VERIFY_FAILED') return translate(t, 'errStillPresent')
       if (code === 'CLEANUP_INCOMPLETE') {
         const detail = Array.isArray(result?.warnings) ? result.warnings.join('; ') : String(result?.message ?? '')
-        return translate(t, 'errIncomplete', { detail: detail || code })
+        const prefix = result?.workspaceRemoved ? `${translate(t, 'removeDone')} `
+          : result?.workspaceCleared ? `${translate(t, 'workDone')} ` : ''
+        return `${prefix}${translate(t, 'errIncomplete', { detail: detail || code })}`
       }
       return translate(t, 'errGeneric', { detail: result?.message || code || 'unknown' })
     }
 
     const activeRequests = new Set()
-    async function postJson(url, body, signal) {
+    async function postJson(url, body, signal, timeoutMs = REQUEST_TIMEOUT_MS) {
       const controller = new AbortController()
       activeRequests.add(controller)
       let timedOut = false
@@ -577,7 +828,7 @@ window.__ModuleLoader__.load({
       const timer = setTimeout(() => {
         timedOut = true
         controller.abort()
-      }, REQUEST_TIMEOUT_MS)
+      }, timeoutMs)
       try {
         const response = await fetch(url, {
           method: 'POST',
@@ -590,6 +841,7 @@ window.__ModuleLoader__.load({
         if (!response.ok) return {
           ok: false,
           code: typeof payload?.code === 'string' ? payload.code : `HTTP_${response.status}`,
+          ...(payload?.detail && typeof payload.detail === 'object' ? { detail: payload.detail } : {}),
         }
         if (!payload || typeof payload !== 'object' || typeof payload.ok !== 'boolean') {
           return { ok: false, code: 'INVALID_RESPONSE' }
@@ -615,7 +867,7 @@ window.__ModuleLoader__.load({
       return postJson(ROUTE_DELETE, {
         sessionIds, ...(restartIds.length && { restartIds }), ...(missingIds.length && { missingIds }),
         ...(workspace && { workspace }),
-      }, signal)
+      }, signal, workspace ? LONG_TIMEOUT_MS : REQUEST_TIMEOUT_MS)
     }
 
     async function requestScan(signal) {
@@ -649,8 +901,11 @@ window.__ModuleLoader__.load({
       const request = { ids: [id], title, preparing: true }
       setPending(request)
       if (store.pending !== request) return
-      const data = await requestScan()
-      if (store.pending !== request) return
+      const controller = new AbortController()
+      prepareController = controller
+      const data = await requestScan(controller.signal)
+      if (prepareController === controller) prepareController = null
+      if (controller.signal.aborted || store.pending !== request) return
       const row = Array.isArray(data.entries) && data.entries.find(entry => entry?.sessionId === id)
       let blocked
       if (!data.ok) blocked = copy('errScan', { detail: data.code ?? 'unknown' })
@@ -669,17 +924,45 @@ window.__ModuleLoader__.load({
         unused: 'indexUnused', failed: 'indexFailed' })[state] ?? 'indexUnavailable')
     }
 
-    async function prepareHistory() {
+    function needsResidueCleanup(res) {
+      return res?.code === 'WORKSPACE_RESIDUE' ||
+        (res?.code === 'WORKSPACE_SHARED' && ['orphan-subagents', 'subagents'].includes(res?.detail?.kind))
+    }
+
+    async function prepareHistory(returnFocus) {
       const request = { ids: [], history: true, preparing: true }
       setPending(request)
       if (store.pending !== request) return
-      const plan = await postJson(ROUTE_HISTORY, { action: 'preview' })
-      if (store.pending !== request) return
+      if (returnFocus && typeof returnFocus.focus === 'function') request.returnFocus = returnFocus
+      const controller = new AbortController()
+      prepareController = controller
+      const plan = await postJson(ROUTE_HISTORY, { action: 'preview' }, controller.signal)
+      if (prepareController === controller) prepareController = null
+      if (controller.signal.aborted || store.pending !== request) return
       let blocked
       if (!plan.ok || !Array.isArray(plan.rows)) blocked = copy('historyError')
       else if (!plan.token) blocked = `${copy('historyNone')} ${copy('historyBody', {
         count: 0, cache: 0, pins: 0, links: 0, skipped: plan.skipped })} ${searchStatus(plan.search)}`
       store.pending = { ...request, plan, preparing: false, blocked }
+      emit()
+    }
+
+    async function prepareEmptyWorkspaces() {
+      const request = { ids: [], emptyWorkspaces: true, preparing: true }
+      setPending(request)
+      if (store.pending !== request) return
+      const controller = new AbortController()
+      prepareController = controller
+      const res = await postJson(ROUTE_EMPTY_WORKSPACES, { action: 'list' }, controller.signal)
+      if (prepareController === controller) prepareController = null
+      if (controller.signal.aborted || store.pending !== request) return
+      let blocked
+      if (!res.ok || !Array.isArray(res.workspaces)) {
+        blocked = res.code === 'UNSUPPORTED_SAFE_DELETE' ? copy('errUnsafeDelete') : copy('emptyWsError')
+      } else if (res.workspaces.length === 0) {
+        blocked = copy('emptyWsNone')
+      }
+      store.pending = { ...request, workspaces: res.workspaces ?? [], preparing: false, blocked }
       emit()
     }
 
@@ -740,7 +1023,8 @@ window.__ModuleLoader__.load({
       return h(
         React.Fragment,
         null,
-        h('style', { key: 'style' }, CSS),
+        h('style', { key: 'style' }, MENU_CSS),
+        h('div', { key: 'sep', role: 'separator', className: 'dsh-pa-menu-sep' }),
         h(
           'button',
           {
@@ -753,6 +1037,22 @@ window.__ModuleLoader__.load({
               void prepareMenu(sessionId, displayTitle ?? '')
             },
           },
+          h(
+            'svg',
+            {
+              viewBox: '0 0 24 24',
+              fill: 'none',
+              stroke: 'currentColor',
+              strokeWidth: 1.8,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+              'aria-hidden': true,
+            },
+            h('path', { d: 'M4 7h16' }),
+            h('path', { d: 'M9.5 4h5' }),
+            h('path', { d: 'M6.8 7l.8 11.8a2 2 0 0 0 2 1.8h4.8a2 2 0 0 0 2-1.8L17.2 7' }),
+            h('path', { d: 'M10.5 11v6M13.5 11v6' }),
+          ),
           translate(t, 'menuItem'),
         ),
       )
@@ -764,20 +1064,28 @@ window.__ModuleLoader__.load({
       const request = usePending()
       const [busy, setBusy] = React.useState(false)
       const [error, setError] = React.useState(null)
+      const [errorAction, setErrorAction] = React.useState(null)
       const cancelRef = React.useRef(null)
       const dialogRef = React.useRef(null)
       const controllerRef = React.useRef(null)
       const [progress, setProgress] = React.useState(null)
       const [work, setWork] = React.useState(null)
+      const [emptyWs, setEmptyWs] = React.useState(null)
       const [typedName, setTypedName] = React.useState('')
       const nameRef = React.useRef(null)
+      const hadPreviewRef = React.useRef(false)
       useLocale()
 
       React.useEffect(() => {
         if (request === null) return undefined
         setError(null)
+        setErrorAction(null)
         setProgress(null)
         setWork(null)
+        const firstEligible = request.emptyWorkspaces && Array.isArray(request.workspaces)
+          ? request.workspaces.find(ws => ws?.eligible === true)
+          : null
+        setEmptyWs(firstEligible ? { request, workspaceId: firstEligible.id, removeWorkspace: false } : null)
         setTypedName('')
         setBusy(false)
         const focusTimer = setTimeout(() => cancelRef.current?.focus(), 0)
@@ -789,7 +1097,16 @@ window.__ModuleLoader__.load({
           } else if (event.key === 'Tab') {
             const dialog = dialogRef.current
             if (!dialog) return
-            const buttons = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex="0"]')]
+            const raw = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex="0"]')]
+            const radioGroups = new Set()
+            const buttons = raw.filter((el) => {
+              if (el.tagName !== 'INPUT' || el.type !== 'radio' || !el.name) return true
+              if (radioGroups.has(el.name)) return false
+              const checked = raw.find(item => item.tagName === 'INPUT' && item.type === 'radio' && item.name === el.name && item.checked)
+              if (checked && checked !== el) return false
+              radioGroups.add(el.name)
+              return true
+            })
             const first = buttons[0] ?? dialog
             const last = buttons[buttons.length - 1] ?? dialog
             if (!dialog.contains(document.activeElement) || !buttons.length ||
@@ -817,8 +1134,14 @@ window.__ModuleLoader__.load({
       }, [request])
 
       React.useEffect(() => {
-        if (work?.preview) nameRef.current?.focus()
-      }, [work?.preview])
+        if (work?.preview || emptyWs?.preview) {
+          hadPreviewRef.current = true
+          nameRef.current?.focus()
+        } else if (hadPreviewRef.current) {
+          hadPreviewRef.current = false
+          cancelRef.current?.focus()
+        }
+      }, [work?.preview, emptyWs?.preview])
 
       if (request === null) return null
 
@@ -839,11 +1162,33 @@ window.__ModuleLoader__.load({
       const scope = removeWorkspace ? { removeWorkspace: true } : {}
       const preview = clearWork ? work.preview : null
       const reviewing = clearWork && !preview
+      const emptyWsList = request.emptyWorkspaces && !blocked ? (request.workspaces ?? []) : null
+      const ewState = emptyWsList && emptyWs?.request === request ? emptyWs : null
+      const ewSelected = emptyWsList && ewState ? emptyWsList.find(ws => ws.id === ewState.workspaceId && ws.eligible) : null
+      const ewPreview = ewState?.preview ?? null
+      const ewRemove = ewState?.removeWorkspace === true
+      const activePreview = preview || ewPreview
+      const activeRemove = preview ? removeWorkspace : ewRemove
+      const switchEmptyWs = (workspaceId, remove = false) => {
+        if (store.busy) return
+        const target = emptyWsList?.find(ws => ws.id === workspaceId && ws.eligible)
+        setEmptyWs(target ? { request, workspaceId: target.id, removeWorkspace: Boolean(remove && target.canRemove) } : null)
+        setTypedName('')
+        setError(null)
+        setErrorAction(null)
+      }
       const switchWork = (enabled, removeWorkspace = false) => {
         if (store.busy) return
         setWork(enabled ? { request, removeWorkspace } : null)
         setTypedName('')
         setError(null)
+        setErrorAction(null)
+      }
+      const switchToHistory = () => {
+        if (store.busy) return
+        const opener = request.returnFocus
+        setPending(null)
+        void prepareHistory(opener)
       }
       const close = () => {
         if (store.busy) return
@@ -851,33 +1196,76 @@ window.__ModuleLoader__.load({
       }
 
       const confirm = async () => {
-        if (store.busy || blocked || store.pending !== request || (preview && typedName !== preview.name)) return
+        if (store.busy || blocked || store.pending !== request || (activePreview && typedName !== activePreview.name)) return
         store.busy = true
         setBusy(true)
         setError(null)
+        setErrorAction(null)
         const controller = new AbortController()
         controllerRef.current = controller
-        if (request.history) {
-          const outcome = await postJson(ROUTE_HISTORY, { action: 'clean', token: request.plan.token }, controller.signal)
+        if (request.emptyWorkspaces) {
+          if (!ewSelected) {
+            store.busy = false
+            setBusy(false)
+            return
+          }
+          if (!ewPreview) {
+            const ewScope = ewRemove ? { removeWorkspace: true } : {}
+            const plan = await postJson(ROUTE_EMPTY_WORKSPACES, {
+              action: 'preview', workspaceId: ewSelected.id, ...ewScope,
+            }, controller.signal, LONG_TIMEOUT_MS)
+            if (controller.signal.aborted || store.pending !== request) return
+            store.busy = false
+            setBusy(false)
+            if (!plan.ok || !plan.token || !plan.preview?.name || !plan.preview.path ||
+                (plan.preview.removeWorkspace === true) !== ewRemove) {
+              setError(describeFailure(plan.ok ? { code: 'WORKSPACE_UNVERIFIED' } : plan, t, true))
+              setErrorAction(!plan.ok && needsResidueCleanup(plan) ? 'history' : null)
+            } else {
+              setEmptyWs({ request, workspaceId: ewSelected.id, removeWorkspace: ewRemove, preview: plan.preview, token: plan.token })
+              setTypedName('')
+            }
+            return
+          }
+          const ewScope = ewRemove ? { removeWorkspace: true } : {}
+          const outcome = await postJson(ROUTE_EMPTY_WORKSPACES, {
+            action: 'clean', workspaceId: ewSelected.id, token: ewState.token, name: typedName, ...ewScope,
+          }, controller.signal, LONG_TIMEOUT_MS)
           if (controller.signal.aborted || store.pending !== request) return
           store.busy = false
           setBusy(false)
-          const message = outcome.ok ? `${copy('historyDone', outcome)} ${searchStatus(outcome.search)}`
+          const message = outcome.ok
+            ? copy(outcome.workspaceRemoved ? 'emptyWsRemoveDone' : 'emptyWsClearDone')
+            : `${['NETWORK', 'TIMEOUT', 'ABORTED', 'INVALID_RESPONSE'].includes(outcome.code) ? translate(t, 'errNetwork') : describeFailure(outcome, t, true)} ${translate(t, 'emptyWsRetryReview')}`
+          store.pending = { ids: [], emptyWorkspaces: true, returnFocus: request.returnFocus, blocked: message }
+          bumpVersion()
+          return
+        }
+        if (request.history) {
+          const outcome = await postJson(ROUTE_HISTORY, { action: 'clean', token: request.plan.token }, controller.signal, LONG_TIMEOUT_MS)
+          if (controller.signal.aborted || store.pending !== request) return
+          store.busy = false
+          setBusy(false)
+          const orphanCount = Array.isArray(request.plan?.orphans) ? request.plan.orphans.length : 0
+          const indexOnly = Array.isArray(request.plan?.rows) && request.plan.rows.length === 0 && orphanCount === 0
+          const message = outcome.ok
+            ? (indexOnly ? searchStatus(outcome.search) : `${copy('historyDone', outcome)} ${searchStatus(outcome.search)}`)
             : copy(outcome.code === 'HISTORY_EXPIRED' ? 'historyExpired' : 'historyError')
           store.pending = { ids: [], history: true, returnFocus: request.returnFocus, blocked: message }
           bumpVersion()
           return
         }
         if (reviewing) {
-          const plan = await postJson(ROUTE_PREVIEW, { sessionId: ids[0], restart: later === 1, ...scope }, controller.signal)
+          const plan = await postJson(ROUTE_PREVIEW, { sessionId: ids[0], restart: later === 1, ...scope }, controller.signal, LONG_TIMEOUT_MS)
           if (controller.signal.aborted || store.pending !== request) return
           store.busy = false
           setBusy(false)
-          if (!plan.ok || !plan.token || !plan.preview?.name || !plan.preview.path ||
-              (plan.preview.removeWorkspace === true) !== removeWorkspace) {
-            setError(describeFailure(plan.ok ? { code: 'WORKSPACE_UNVERIFIED' } : plan, t))
-          } else {
-            setWork({ request, preview: plan.preview, token: plan.token, removeWorkspace })
+            if (!plan.ok || !plan.token || !plan.preview?.name || !plan.preview.path ||
+                (plan.preview.removeWorkspace === true) !== removeWorkspace) {
+              setError(describeFailure(plan.ok ? { code: 'WORKSPACE_UNVERIFIED' } : plan, t))
+              setErrorAction(!plan.ok && needsResidueCleanup(plan) ? 'history' : null)
+            } else {
+              setWork({ request, preview: plan.preview, token: plan.token, removeWorkspace })
             setTypedName('')
           }
           return
@@ -898,7 +1286,7 @@ window.__ModuleLoader__.load({
           ? outcome.results.filter(row => row?.ok === true && ids.includes(row.sessionId)) : []
         const deferred = (previous?.deferred ?? 0) + successes.filter(row => row.reason === 'deferred').length
         const refresh = previous?.refresh || successes.some(row => row.warnings?.length)
-        const syncIssue = outcome.search === 'failed' || outcome.search === 'unavailable'
+        const syncIssue = outcome.search === 'failed'
           ? outcome.search : outcome.search === 'synced' ? undefined : previous?.syncIssue
         const summary = [
           successes.some(row => row.workspaceRemoved) ? translate(t, 'removeDone') :
@@ -942,15 +1330,35 @@ window.__ModuleLoader__.load({
       }
 
       const history = request.history && !blocked ? request.plan : null
-      const title = request.history ? copy('historyTitle') : blocked ? translate(t, 'panelLabel') : preview ? translate(t, removeWorkspace ? 'removeTitle' : 'workTitle') : many
+      const historyOrphans = history && Array.isArray(history.orphans) ? history.orphans : []
+      const historyOrphanBytes = historyOrphans.reduce((sum, item) => sum + (item.sizeBytes || 0), 0)
+      const historyHasItems = Boolean(history && (history.rows.length > 0 || historyOrphans.length > 0))
+      const emptyWsNeedsHistory = Boolean(emptyWsList && !ewPreview && emptyWsList.some(ws => !ws.eligible && needsResidueCleanup(ws)))
+      const showHistoryShortcut = !busy && !blocked && (errorAction === 'history' || emptyWsNeedsHistory)
+      const title = request.emptyWorkspaces
+        ? (ewPreview ? copy(ewRemove ? 'emptyWsRemoveTitle' : 'emptyWsClearTitle') : copy('emptyWsTitle'))
+        : request.history ? copy('historyTitle') : blocked ? translate(t, 'panelLabel') : preview ? translate(t, removeWorkspace ? 'removeTitle' : 'workTitle') : many
         ? translate(t, 'titleMany', { count })
         : translate(t, 'title')
       let body
-      if (request.preparing) body = translate(t, request.history ? 'historyChecking' : 'loading')
+      if (request.preparing) body = translate(t, request.emptyWorkspaces ? 'emptyWsChecking' : request.history ? 'historyChecking' : 'loading')
       else if (request.blocked) body = request.blocked
-      else if (history) body = copy('historyBody', { count: history.rows.length, skipped: history.skipped,
-        cache: history.rows.filter(row => row.cache).length, pins: history.rows.filter(row => row.pin).length,
-        links: history.rows.reduce((sum, row) => sum + row.workspaces, 0) })
+      else if (emptyWsList) {
+        body = ewPreview
+          ? copy(ewRemove ? 'emptyWsRemoveBody' : 'emptyWsClearBody')
+          : copy(ewSelected ? 'emptyWsIntro' : 'emptyWsNoEligible')
+      }
+      else if (history) {
+        body = history.rows.length === 0 && historyOrphans.length > 0
+          ? copy('historyOrphansBody', {
+              count: historyOrphans.length,
+              size: historyOrphanBytes ? formatBytes(historyOrphanBytes) : '0 B',
+              skipped: history.skipped,
+            })
+          : copy('historyBody', { count: history.rows.length, skipped: history.skipped,
+              cache: history.rows.filter(row => row.cache).length, pins: history.rows.filter(row => row.pin).length,
+              links: history.rows.reduce((sum, row) => sum + row.workspaces, 0) })
+      }
       else if (preview && removeWorkspace) body = translate(t, later ? 'removeLater' : 'removeNow')
       else if (preview) body = translate(t, later ? 'workLater' : 'workNow')
       else if (many && missing > 0 && missing < count) {
@@ -966,7 +1374,9 @@ window.__ModuleLoader__.load({
           : translate(t, 'body', { title: singleTitle })
       }
 
-      const action = history ? (busy ? 'historyBusy' : history.rows.length ? 'historyRun' : 'historyIndex')
+      const action = emptyWsList
+        ? (busy ? (ewPreview ? 'emptyWsWorking' : 'workChecking') : ewPreview ? (ewRemove ? 'emptyWsRemoveConfirm' : 'emptyWsClearConfirm') : 'workReview')
+        : history ? (busy ? 'historyBusy' : historyHasItems ? 'historyRun' : 'historyIndex')
         : busy ? (reviewing ? 'workChecking' : 'working')
         : preview && removeWorkspace ? (later ? 'removeDefer' : 'removeConfirm')
         : preview ? (later ? 'workDefer' : 'workConfirm')
@@ -977,7 +1387,7 @@ window.__ModuleLoader__.load({
       return h(
         React.Fragment,
         null,
-        h('style', { key: 'style' }, CSS),
+        h('style', { key: 'style' }, DIALOG_CSS),
         h(
           'div',
           {
@@ -1004,14 +1414,51 @@ window.__ModuleLoader__.load({
               h('h2', { className: 'dsh-pa-title', id: 'dsh-pa-dialog-title' }, title),
               h('p', { className: 'dsh-pa-body', id: 'dsh-pa-dialog-description', 'aria-live': 'polite' }, body),
               !blocked && !preview && later > 0 ? h('p', { className: 'dsh-pa-notice' },
-                translate(t, missing ? 'pendingHint' : 'restartPlan', { now: count - later, later })) : null,
-              blocked || preview ? null : h('p', { className: 'dsh-pa-hint' }, translate(t, history ? 'historyHint' : 'hint')),
+                translate(t, missing ? 'pendingHint' : (count - later === 0 ? 'restartPlanOnly' : 'restartPlan'), { now: count - later, later })) : null,
+              blocked || activePreview || emptyWsList ? null : h('p', { className: 'dsh-pa-hint' }, translate(t, history ? 'historyHint' : 'hint')),
               history ? h(React.Fragment, null,
+                history.rows.length > 0 && historyOrphans.length > 0 ? h('p', { className: 'dsh-pa-notice' }, copy('historyOrphans', {
+                  count: historyOrphans.length, size: historyOrphanBytes ? formatBytes(historyOrphanBytes) : '0 B',
+                })) : null,
                 h('p', { className: 'dsh-pa-notice' }, searchStatus(history.search)),
                 history.more ? h('p', { className: 'dsh-pa-hint' }, copy('historyMore')) : null,
-                history.rows.length ? h('details', null, h('summary', { tabIndex: 0 }, copy('historyIds')),
-                  h('div', { className: 'dsh-pa-historyids' }, history.rows.map(row =>
-                    h('code', { className: 'dsh-pa-code', key: row.id }, row.id)))) : null,
+                historyHasItems ? h('details', null, h('summary', { tabIndex: 0 }, copy('historyIds')),
+                  h('div', { className: 'dsh-pa-historyids' },
+                    history.rows.map(row => h('code', { className: 'dsh-pa-code', key: `row:${row.id}` }, row.id)),
+                    historyOrphans.map(item => h('code', { className: 'dsh-pa-code', key: `orphan:${item.id}` },
+                      `${item.id} (${item.origin || 'subagent'}${item.sizeBytes ? ` · ${formatBytes(item.sizeBytes)}` : ''})`)),
+                  )) : null,
+              ) : null,
+              emptyWsList && !ewPreview ? h(React.Fragment, null,
+                h('ul', { className: 'dsh-pa-wslist', role: 'radiogroup', 'aria-label': copy('emptyWsTitle') }, emptyWsList.map(ws =>
+                  h('li', { key: ws.id, className: `dsh-pa-wsitem${ws.eligible ? (ewSelected?.id === ws.id ? ' dsh-pa-wsitem-selected' : '') : ' dsh-pa-wsitem-disabled'}` },
+                    h('label', { className: 'dsh-pa-wslabel' },
+                      h('input', {
+                        type: 'radio',
+                        name: 'dsh-pa-empty-ws',
+                        className: 'dsh-pa-check',
+                        disabled: busy || !ws.eligible,
+                        checked: ewSelected?.id === ws.id,
+                        onChange: () => switchEmptyWs(ws.id, ewRemove),
+                      }),
+                      h('span', { className: 'dsh-pa-wsinfo' },
+                        h('span', { className: 'dsh-pa-wstitle' }, ws.title || ws.name || ws.id),
+                        ws.path ? h('code', { className: 'dsh-pa-code', dir: 'ltr', title: ws.path }, ws.path) : null,
+                        !ws.eligible ? h('span', { className: 'dsh-pa-hint' }, describeFailure({ code: ws.code, detail: ws.detail }, t, true)) : null,
+                      ),
+                    ),
+                  ),
+                )),
+                ewSelected?.canRemove ? h('label', { className: 'dsh-pa-work' },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: ewRemove,
+                    className: 'dsh-pa-check',
+                    disabled: busy,
+                    onChange: event => switchEmptyWs(ewSelected.id, event.target.checked),
+                  }),
+                  h('span', null, translate(t, 'removeWork')),
+                ) : null,
               ) : null,
               singleWorkspace && rows[0].workspaceMemberCount > 1 ? h('p', { className: 'dsh-pa-notice' }, translate(t, 'workMembers')) : null,
               canClear && !preview ? h('label', { className: 'dsh-pa-work' },
@@ -1024,21 +1471,25 @@ window.__ModuleLoader__.load({
                   onChange: event => switchWork(true, event.target.checked) }),
                 h('span', null, translate(t, 'removeWork')),
               ) : null,
-              preview ? h(React.Fragment, null,
+              activePreview ? h(React.Fragment, null,
                 h('div', { className: 'dsh-pa-scope' },
-                  h('code', { dir: 'ltr' }, preview.path),
+                  activePreview.title && activePreview.title !== activePreview.name ? h('span', { className: 'dsh-pa-wstitle' }, activePreview.title) : null,
+                  h('code', { dir: 'ltr' }, activePreview.path),
                   h('span', { className: 'dsh-pa-hint' }, translate(t, 'workScope', {
-                    files: preview.files, dirs: preview.directories, size: preview.bytes ? formatBytes(preview.bytes) : '0 B',
+                    files: activePreview.files, dirs: activePreview.directories, size: activePreview.bytes ? formatBytes(activePreview.bytes) : '0 B',
                   })),
                 ),
-                preview.git ? h('p', { role: 'alert', className: 'dsh-pa-error' }, translate(t, 'workGit')) : null,
-                h('label', null, translate(t, 'workType', { name: preview.name }),
+                activePreview.git ? h('p', { role: 'alert', className: 'dsh-pa-error' }, translate(t, 'workGit')) : null,
+                h('label', null, translate(t, 'workType', { name: activePreview.name }),
                   h('input', { type: 'text', className: 'dsh-pa-name', ref: nameRef, autoComplete: 'off',
                     spellCheck: false, disabled: busy, value: typedName, onChange: event => setTypedName(event.target.value) })),
               ) : null,
               !blocked && previous ? h('p', { className: 'dsh-pa-notice', role: 'status' }, previous.summary) : null,
-              busy || request.preparing ? h('progress', { 'aria-label': translate(t, busy ? action : 'loading') }) : null,
+              busy || request.preparing ? h('progress', { 'aria-label': translate(t, busy ? action : request.emptyWorkspaces ? 'emptyWsChecking' : request.history ? 'historyChecking' : 'loading') }) : null,
               error === null ? null : h('p', { className: 'dsh-pa-error', role: 'alert' }, error),
+              showHistoryShortcut ? h('div', { className: 'dsh-pa-inline-actions' },
+                h('button', { type: 'button', className: 'dsh-pa-inline-btn', onClick: switchToHistory }, copy('historyScan')),
+              ) : null,
             ),
             h(
               'div',
@@ -1049,16 +1500,18 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   ref: cancelRef,
                   disabled: busy,
-                  onClick: preview ? () => switchWork(true, removeWorkspace) : close,
+                  onClick: preview ? () => switchWork(true, removeWorkspace)
+                    : ewPreview ? () => switchEmptyWs(ewSelected.id, ewRemove)
+                    : close,
                 },
-                translate(t, request.blocked ? 'close' : preview ? 'workBack' : 'cancel'),
+                translate(t, request.blocked || (emptyWsList && !ewSelected) ? 'close' : activePreview ? 'workBack' : 'cancel'),
               ),
-              blocked ? null : h(
+              blocked || (emptyWsList && !ewSelected) ? null : h(
                 'button',
                 {
                   type: 'button',
-                  className: reviewing ? undefined : 'dsh-pa-danger',
-                  disabled: busy || Boolean(preview && typedName !== preview.name),
+                  className: reviewing || (emptyWsList && !ewPreview) ? undefined : 'dsh-pa-danger',
+                  disabled: busy || Boolean(activePreview && typedName !== activePreview.name),
                   onClick: confirm,
                 },
                 translate(t, action, { count }),
@@ -1094,10 +1547,13 @@ window.__ModuleLoader__.load({
     }
 
     /** Bulk cleanup page: one row per archived or dangling conversation. */
-    function PurgePage() {
+    function PurgePage(props) {
       useLocale()
       const pending = usePending()
       const version = useVersion()
+      const archivedKey = typeof props?.useWorkspaces === 'function'
+        ? props.useWorkspaces(snapshot => Array.isArray(snapshot?.archivedSessionIds) ? snapshot.archivedSessionIds.join(',') : '')
+        : undefined
       const [data, setData] = React.useState(null)
       const [loading, setLoading] = React.useState(true)
       const [error, setError] = React.useState(null)
@@ -1106,6 +1562,12 @@ window.__ModuleLoader__.load({
       const [reloadToken, setReloadToken] = React.useState(0)
       const [undoing, setUndoing] = React.useState(false)
       const [undoError, setUndoError] = React.useState(false)
+      const [query, setQuery] = React.useState('')
+      const [statusFilter, setStatusFilter] = React.useState('all')
+      const [sortBy, setSortBy] = React.useState('updated')
+      const mountedRef = React.useRef(true)
+      const undoControllerRef = React.useRef(null)
+      const prevArchivedKeyRef = React.useRef(archivedKey)
 
       React.useEffect(() => {
         let cancelled = false
@@ -1134,17 +1596,63 @@ window.__ModuleLoader__.load({
         }
       }, [version, reloadToken])
 
+      React.useEffect(() => {
+        mountedRef.current = true
+        return () => {
+          mountedRef.current = false
+          undoControllerRef.current?.abort()
+        }
+      }, [])
+
+      React.useEffect(() => {
+        if (prevArchivedKeyRef.current === archivedKey) return
+        prevArchivedKeyRef.current = archivedKey
+        if (!undoing) setReloadToken(value => value + 1)
+      }, [archivedKey, undoing])
+
       const entries = data?.entries ?? []
       const eligible = entries.filter(entry => selectableRow(entry, data))
       const dangling = eligible.filter(entry => entry.logFound === false).slice(0, MAX_BATCH)
-      const selectable = eligible.slice(0, MAX_BATCH)
+      const trimmedQuery = query.trim().toLowerCase()
+      const matchesFilter = (entry) => {
+        if (statusFilter === 'ready' && !(selectableRow(entry, data) && !entry.resident && entry.logFound === true)) return false
+        if (statusFilter === 'resident' && !(entry.resident && !entry.live && !entry.pending)) return false
+        if (statusFilter === 'pending' && !entry.pending) return false
+        if (statusFilter === 'dangling' && entry.logFound !== false) return false
+        if (statusFilter === 'blocked' && !(entry.live || entry.problem)) return false
+        if (!trimmedQuery) return true
+        const haystack = [
+          entry.title ?? '',
+          entry.sessionId ?? '',
+          ...(Array.isArray(entry.workspaceTitles) ? entry.workspaceTitles : []),
+        ].join('\n').toLowerCase()
+        return haystack.includes(trimmedQuery)
+      }
+      const filteredEntries = entries.filter(matchesFilter)
+      const visibleEntries = sortBy === 'updated'
+        ? filteredEntries
+        : [...filteredEntries].sort((left, right) => {
+            if (sortBy === 'size') {
+              return (right.sizeBytes - left.sizeBytes) || (right.updatedAt - left.updatedAt) || left.sessionId.localeCompare(right.sessionId)
+            }
+            const leftWs = (left.workspaceTitles?.[0] ?? '\uffff').toLowerCase()
+            const rightWs = (right.workspaceTitles?.[0] ?? '\uffff').toLowerCase()
+            return leftWs.localeCompare(rightWs) || (right.updatedAt - left.updatedAt) || left.sessionId.localeCompare(right.sessionId)
+          })
+      const visibleEligible = visibleEntries.filter(entry => selectableRow(entry, data))
+      const selectable = visibleEligible.slice(0, MAX_BATCH)
+      const isFiltered = trimmedQuery.length > 0 || statusFilter !== 'all'
       const allSelected = selectable.length > 0 && selectable.every((entry) => selected.has(entry.sessionId))
       const locked = loading || undoing || error !== null || pending !== null || data?.deletionAvailable !== true
 
       const undo = async (id) => {
         if (undoing) return
         setUndoing(true)
-        const outcome = await postJson(ROUTE_CANCEL, { sessionId: id })
+        const controller = new AbortController()
+        undoControllerRef.current = controller
+        const outcome = await postJson(ROUTE_CANCEL, { sessionId: id }, controller.signal)
+        if (undoControllerRef.current === controller) undoControllerRef.current = null
+        if (!mountedRef.current || controller.signal.aborted) return
         setUndoError(outcome.ok !== true)
         setUndoing(false)
         setReloadToken(value => value + 1)
@@ -1175,15 +1683,6 @@ window.__ModuleLoader__.load({
           {
             type: 'button',
             className: 'dsh-pa-btn',
-            style: {
-              height: 28,
-              padding: '0 12px',
-              borderRadius: 8,
-              cursor: 'pointer',
-              border: '1px solid var(--dsw-alias-border-l2)',
-              background: 'transparent',
-              color: 'var(--dsw-alias-label-primary)',
-            },
             onClick: () => { setUndoError(false); setReloadToken(value => value + 1) },
             disabled: loading,
           },
@@ -1194,17 +1693,7 @@ window.__ModuleLoader__.load({
           {
             type: 'button',
             className: 'dsh-pa-btn',
-            style: {
-              height: 28,
-              padding: '0 12px',
-              borderRadius: 8,
-              cursor: entries.length === 0 ? 'default' : 'pointer',
-              border: '1px solid var(--dsw-alias-border-l2)',
-              background: 'transparent',
-              color: 'var(--dsw-alias-label-primary)',
-              opacity: entries.length === 0 ? 0.5 : 1,
-            },
-            disabled: locked || eligible.length === 0,
+            disabled: locked || selectable.length === 0,
             onClick: () =>
               setSelected(allSelected ? new Set() : new Set(selectable.map((entry) => entry.sessionId))),
           },
@@ -1217,24 +1706,14 @@ window.__ModuleLoader__.load({
           copy('summary', {
             archived: data?.archivedCount ?? 0,
             dangling: data?.danglingCount ?? 0,
-            size: formatBytes(data?.totalBytes ?? 0),
+            size: data ? (data.totalBytes > 0 ? formatBytes(data.totalBytes) : '0 B') : '—',
           }),
         ),
         h(
           'button',
           {
             type: 'button',
-            className: 'dsh-pa-btn',
-            style: {
-              height: 28,
-              padding: '0 12px',
-              borderRadius: 8,
-              cursor: selected.size === 0 ? 'default' : 'pointer',
-              border: '1px solid var(--dsw-alias-state-error-primary)',
-              background: 'transparent',
-              color: 'var(--dsw-alias-state-error-primary)',
-              opacity: selected.size === 0 ? 0.5 : 1,
-            },
+            className: 'dsh-pa-btn dsh-pa-btn-danger',
             disabled: locked || selected.size === 0,
             onClick: () => openDialog([...selected]),
           },
@@ -1244,24 +1723,55 @@ window.__ModuleLoader__.load({
           'button',
           {
             type: 'button',
-            className: 'dsh-pa-btn',
-            style: {
-              height: 28,
-              padding: '0 12px',
-              borderRadius: 8,
-              cursor: dangling.length === 0 ? 'default' : 'pointer',
-              border: '1px solid var(--dsw-alias-state-warn-primary)',
-              background: 'transparent',
-              color: 'var(--dsw-alias-state-warn-primary)',
-              fontWeight: 600,
-              opacity: dangling.length === 0 ? 0.5 : 1,
-            },
+            className: 'dsh-pa-btn dsh-pa-btn-warn',
             disabled: locked || dangling.length === 0,
             onClick: () => openDialog(dangling.map(entry => entry.sessionId)),
           },
           copy('deleteDangling', { count: dangling.length }),
         ),
       )
+
+      const controls = entries.length > 0 ? h(
+        'div',
+        { className: 'dsh-pa-controls' },
+        h('input', {
+          type: 'search',
+          className: 'dsh-pa-search',
+          value: query,
+          placeholder: copy('searchPlaceholder'),
+          'aria-label': copy('searchLabel'),
+          onChange: event => setQuery(event.target.value),
+        }),
+        h(
+          'select',
+          {
+            className: 'dsh-pa-select',
+            value: statusFilter,
+            'aria-label': copy('filterLabel'),
+            onChange: event => setStatusFilter(event.target.value),
+          },
+          h('option', { value: 'all' }, copy('filterAll')),
+          h('option', { value: 'ready' }, copy('filterReady')),
+          h('option', { value: 'resident' }, copy('filterResident')),
+          h('option', { value: 'pending' }, copy('filterPending')),
+          h('option', { value: 'dangling' }, copy('filterDangling')),
+          h('option', { value: 'blocked' }, copy('filterBlocked')),
+        ),
+        h(
+          'select',
+          {
+            className: 'dsh-pa-select',
+            value: sortBy,
+            'aria-label': copy('sortLabel'),
+            onChange: event => setSortBy(event.target.value),
+          },
+          h('option', { value: 'updated' }, copy('sortUpdated')),
+          h('option', { value: 'size' }, copy('sortSize')),
+          h('option', { value: 'workspace' }, copy('sortWorkspace')),
+        ),
+        isFiltered ? h('span', { className: 'dsh-pa-summary' },
+          copy('filterCount', { shown: visibleEntries.length, total: entries.length })) : null,
+      ) : null
 
       const toggleExpanded = (sessionId) => {
         setExpanded((previous) => {
@@ -1348,13 +1858,27 @@ window.__ModuleLoader__.load({
         body = null
       } else if (entries.length === 0) {
         body = h('div', { className: 'dsh-pa-empty' }, copy('empty'))
+      } else if (visibleEntries.length === 0) {
+        body = h(
+          'div',
+          { className: 'dsh-pa-empty' },
+          h('div', null, copy('filterEmpty')),
+          h('button', {
+            type: 'button',
+            className: 'dsh-pa-btn dsh-pa-empty-action',
+            onClick: () => { setQuery(''); setStatusFilter('all') },
+          }, copy('filterReset')),
+        )
       } else {
         body = h(
           'ul',
           { className: 'dsh-pa-list' },
-          entries.map((entry) => {
+          visibleEntries.map((entry) => {
             const open = expanded.has(entry.sessionId)
             const allowed = selectableRow(entry, data)
+            const wsLabel = Array.isArray(entry.workspaceTitles) && entry.workspaceTitles.length > 0
+              ? entry.workspaceTitles.join(' / ')
+              : null
             return h(
               'li',
               { className: 'dsh-pa-item', key: entry.sessionId },
@@ -1377,7 +1901,12 @@ window.__ModuleLoader__.load({
                     { className: 'dsh-pa-row-title', title: entry.title || entry.sessionId },
                     entry.title || copy('untitled'),
                   ),
-                  h('span', { className: 'dsh-pa-row-id' }, entry.sessionId),
+                  h(
+                    'span',
+                    { className: 'dsh-pa-row-sub' },
+                    wsLabel ? h('span', { className: 'dsh-pa-ws-tag', title: wsLabel }, wsLabel) : null,
+                    h('span', { className: 'dsh-pa-row-id', title: entry.sessionId }, entry.sessionId),
+                  ),
                 ),
                 h(
                   'span',
@@ -1441,7 +1970,7 @@ window.__ModuleLoader__.load({
       return h(
         React.Fragment,
         null,
-        h('style', { key: 'style' }, CSS),
+        h('style', { key: 'style' }, PAGE_CSS),
         h(
           'div',
           { className: 'dsh-pa-page', key: 'page' },
@@ -1451,7 +1980,10 @@ window.__ModuleLoader__.load({
             h('h1', { className: 'dsh-pa-page-title' }, copy('pageTitle')),
             h('p', { className: 'dsh-pa-page-intro' }, copy('pageIntro')),
             h('p', { className: 'dsh-pa-page-intro' }, copy('batchLimit'), ' ', copy('indexHint')),
-            h('button', { type: 'button', className: 'dsh-pa-history', disabled: locked, onClick: prepareHistory }, copy('historyScan')),
+            h('div', { className: 'dsh-pa-utility-bar' },
+              h('button', { type: 'button', className: 'dsh-pa-history', disabled: locked, onClick: () => prepareHistory() }, copy('historyScan')),
+              h('button', { type: 'button', className: 'dsh-pa-history', disabled: locked, onClick: prepareEmptyWorkspaces }, copy('emptyWsScan')),
+            ),
             entries.some(row => row.pending) ? h('p', { role: 'status', className: 'dsh-pa-notice' }, copy('pendingHint')) : null,
             entries.some(row => row.resident && !row.live && !row.pending) ? h('p', { className: 'dsh-pa-notice' },
               copy(data.deferAvailable ? 'restartHint' : 'errDefer')) : null,
@@ -1462,6 +1994,7 @@ window.__ModuleLoader__.load({
               : null,
             error === null ? null : h('p', { className: 'dsh-pa-error', role: 'alert' }, error),
             toolbar,
+            controls,
             body,
           ),
         ),
@@ -1472,10 +2005,16 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       apply(ctx) {
         localeService = ctx.locale
+        boundTranslator = ctx.locale.bind(NS)
         ctx.effect(() => () => {
+          if (prepareController) {
+            prepareController.abort()
+            prepareController = null
+          }
           for (const controller of activeRequests) controller.abort()
           store.pending = null
           store.busy = false
+          boundTranslator = undefined
         }, 'purge-archived: request cleanup')
 
         ctx.effect(
@@ -1510,10 +2049,7 @@ window.__ModuleLoader__.load({
               name: 'sidebar.panellist',
               id: PANEL_ID,
               order: 30,
-              label: () => {
-                const id = localeId()
-                return id.startsWith('zh') ? DICT.zh.panelLabel : DICT.en.panelLabel
-              },
+              label: () => copy('panelLabel'),
             },
             PurgePanelIcon,
           ),

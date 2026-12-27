@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks'
 // Stable across a profile recomposition or plugin reload in the same Host.
 const HOST = `${process.pid}:${performance.timeOrigin}`
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000
+const MAX_CLOCK_SKEW = 5 * 60 * 1000
 const TABLE = 'requests'
 
 // The persistence revision is only comparable within one service instance.
@@ -58,20 +59,23 @@ export async function openPending(ctx) {
       })
     },
     cancel,
-    async consume(run, failed) {
-      for (const [id, record] of records) {
+    async consume(run, failed, dropped) {
+      for (const [id, record] of [...records]) {
         const age = Date.now() - record?.confirmedAt
-        const valid = typeof record?.host === 'string' && /^\d+:\d+(?:\.\d+)?$/.test(record.host) &&
+        const wellFormed = typeof record?.host === 'string' && /^\d+:\d+(?:\.\d+)?$/.test(record.host) &&
           typeof record.identity === 'string' && /^[a-f0-9]{64}$/.test(record.identity) &&
           (record.workspaceDigest === undefined || (typeof record.workspaceDigest === 'string' && /^[a-f0-9]{64}$/.test(record.workspaceDigest))) &&
           (record.removeWorkspace === undefined || (record.removeWorkspace === true && record.workspaceDigest !== undefined)) &&
-          Number.isSafeInteger(record.confirmedAt) && age >= 0 && age <= MAX_AGE
+          Number.isSafeInteger(record.confirmedAt)
+        const timely = wellFormed && age >= -MAX_CLOCK_SKEW && age <= MAX_AGE
+        const valid = wellFormed && timely
         if (valid && record.host === HOST) continue
         // Consume durably before starting. A failure or interruption must not
         // cause another deletion attempt on a later, unrelated startup.
         try {
           await cancel(id)
           if (valid) await run(id, record.identity, record.workspaceDigest, record.removeWorkspace === true)
+          else dropped?.(id, !wellFormed ? 'INVALID_RECORD' : age < -MAX_CLOCK_SKEW ? 'CLOCK_SKEW' : 'EXPIRED')
         } catch (error) {
           failed(id, error)
         }

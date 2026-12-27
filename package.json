@@ -1,7 +1,7 @@
 {
   "name": "dsh-purge-archived",
-  "version": "1.5.0",
-  "description": "Delete archived DSH chats, sync local search and review stale caches, pins and workspace links. Optionally clear or remove a dedicated workspace with its last chat.",
+  "version": "1.5.2",
+  "description": "Delete archived DSH chats, sync local search and clean deleted-chat residue or orphan subagent logs. Optionally empty or remove a dedicated or empty workspace.",
   "icon": "icon.svg",
   "author": "trimine",
   "contributors": [
@@ -11,6 +11,9 @@
     },
     {
       "name": "DeepSeek V4.1 Flash"
+    },
+    {
+      "name": "Gemini 4 Neon"
     },
     {
       "name": "Gemini 4 Carbon"
@@ -39,7 +42,7 @@
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": "^0.3.0-rc.5 || 0.4.0-alpha.1"
+    "dsh": "^0.3.0-rc.3 || ^0.4.0-alpha.1"
   },
   "exports": {
     ".": "./index.js",
@@ -86,8 +89,11 @@
     },
     "compatibility": {
       "dshReleases": {
+        "0.3.0-rc.3": "compatible",
+        "0.3.0-rc.4": "compatible",
         "0.3.0-rc.5": "compatible",
-        "0.4.0-alpha.1": "compatible"
+        "0.4.0-alpha.1": "compatible",
+        "0.4.0-rc.1": "compatible"
       }
     }
   },

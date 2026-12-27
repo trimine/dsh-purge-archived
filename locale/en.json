@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Clean up archived chats",
-    "description": "Delete archived chats now or on the next full restart. Files are kept by default. For a single chat, preview and separately confirm emptying a dedicated workspace folder. Undo pending requests before restarting."
+    "description": "Delete archived chats now or on restart, review deleted-chat residue and orphan subagent logs, and sync local search. Optionally preview and confirm emptying or removing a dedicated or empty workspace."
   }
 }

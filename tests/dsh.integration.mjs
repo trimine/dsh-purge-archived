@@ -13,10 +13,27 @@ import * as plugin from '../index.js'
 
 const requireDSH = createRequire(path.join(process.env.DSH_INSTALL_DIR, 'package.json'))
 const installed = name => requireDSH(`@deepseek-ai/${name}`)
+function optionalInstalled(name) {
+  try { return installed(name) } catch { return undefined }
+}
+const hasSessionSearch = optionalInstalled('dsh-session-search-sqlite') !== undefined
+const hasSqlitePersistence = optionalInstalled('dsh-session-persistence-sqlite') !== undefined
 const { Context } = installed('cordis')
 const { buildSessionHeader } = installed('dsh-session')
 const id = () => `session-${randomUUID()}`
 const prefix = 'dsh-purge-integration-'
+const userPromptEvent = (seq, text) => ({
+  type: 'user/message',
+  seq,
+  time: Date.now(),
+  surfaceOp: 'append',
+  data: {
+    id: `msg-${seq}`,
+    role: 'user',
+    source: { kind: 'user' },
+    content: [{ type: 'text', text }],
+  },
+})
 
 async function host(root, phase, [idle, cold, keep, project], compression) {
   const ctx = new Context()
@@ -51,7 +68,14 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
     await mount('workspace')
     const search = compression === 'zstd'
     const index = path.join(root, 'test-search.sqlite')
-    await mount('session-query-sqlite', { path: index, openAt: search ? 'startup' : 'never' })
+    const useSessionSearch = search && hasSessionSearch
+    await mount('session-query-sqlite', {
+      path: useSessionSearch ? ':memory:' : index,
+      openAt: search && !useSessionSearch ? 'startup' : 'never',
+    })
+    if (useSessionSearch) {
+      await mount('session-search-sqlite', { indexPath: index, warmup: false })
+    }
     ctx.provide('webServer', { register(route) {
       assert.equal(route.auth, 'required')
       routes.set(route.path, route.handler)
@@ -74,6 +98,7 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
     if (phase === 'create') {
       for (const sessionId of [cold, keep]) {
         const writer = await persistence.create(makeHeader(sessionId))
+        await writer.append([userPromptEvent(0, `searchable-token-${sessionId}`)])
         await writer.flush()
         await writer.close()
         await workspace.attachSession(sessionId)
@@ -95,11 +120,14 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
         await writeFile(finder, 'finder')
         await writeFile(sidecar, 'sidecar')
         await ctx.plugin(plugin).await()
+        const deletedEvents = []
+        ctx.on('workspace/session-deleted', ({ sessionIds }) => { deletedEvents.push(...sessionIds) })
         // Simulate deletion outside the plugin with one deliberately missing
         // temporary log. Keep the pin, membership and checkpoint as evidence.
         const orphan = id()
         const header = makeHeader(orphan)
         const writer = await persistence.create(header)
+        await writer.append([userPromptEvent(0, `searchable-token-${orphan}`)])
         await writer.flush()
         await writer.close()
         await workspace.attachSession(orphan)
@@ -115,13 +143,28 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
           const db = new DatabaseSync(index, { readOnly: true })
           try {
             const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE '%session%'").all()
-            return tables.some(({ name }) => /^[a-z_]+$/.test(name) && db.prepare(`PRAGMA table_info(${name})`).all().some(c => c.name === 'id') &&
-              db.prepare(`SELECT 1 FROM ${name} WHERE id = ?`).get(sessionId) !== undefined)
+            return tables.some(({ name }) => {
+              if (!/^[a-z_]+$/.test(name)) return false
+              const cols = db.prepare(`PRAGMA table_info(${name})`).all().map(c => c.name)
+              const col = cols.includes('session_id') ? 'session_id' : cols.includes('id') ? 'id' : undefined
+              return col !== undefined && db.prepare(`SELECT 1 FROM ${name} WHERE ${col} = ?`).get(sessionId) !== undefined
+            })
           } finally { db.close() }
         }
         if (search) {
-          await ctx.sessionQuery.searchSessions({ query: 'fixture', limit: 1 })
-          assert.ok(indexed(orphan) && indexed(keep))
+          if (useSessionSearch) {
+            for (const sid of [orphan, cold, keep]) {
+              const hit = await ctx.sessionSearch.searchSession({ sessionId: sid, query: `searchable-token-${sid}`, limit: 5 })
+              assert.equal(hit.items.length, 1, JSON.stringify(hit))
+            }
+            const beforeOrphan = await ctx.sessionSearch.search({ query: `searchable-token-${orphan}`, limit: 5 })
+            assert.ok(beforeOrphan.items.some(hit => hit.sessionId === orphan), JSON.stringify(beforeOrphan))
+            const beforeCold = await ctx.sessionSearch.search({ query: `searchable-token-${cold}`, limit: 5 })
+            assert.ok(beforeCold.items.some(hit => hit.sessionId === cold), JSON.stringify(beforeCold))
+          } else {
+            await ctx.sessionQuery.searchSessions({ query: 'fixture', limit: 1 })
+          }
+          assert.ok(indexed(orphan) && indexed(keep) && indexed(cold))
         }
         const file = (await persistence.stat(orphan)).location.path
         assert.equal(await realpath(file), file)
@@ -137,7 +180,13 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
         assert.equal(resultHistory.search, search ? 'synced' : 'disabled')
         assert.equal(table.get(orphan), undefined)
         assert.ok(!registry.pinnedSessionIds.includes(orphan) && !workspace.sessionIds.includes(orphan))
-        if (search) assert.ok(!indexed(orphan) && indexed(keep) && indexed(cold))
+        if (search) {
+          assert.ok(!indexed(orphan) && indexed(keep) && indexed(cold))
+          if (useSessionSearch) {
+            const afterOrphan = await ctx.sessionSearch.search({ query: `searchable-token-${orphan}`, limit: 5 })
+            assert.equal(afterOrphan.items.length, 0, JSON.stringify(afterOrphan))
+          }
+        }
         else await assert.rejects(realpath(index), { code: 'ENOENT' })
         assert.ok((await persistence.stat(keep)) && (await persistence.stat(cold)))
         // Two real members, including one not archived. The first deletion
@@ -160,6 +209,23 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
         assert.deepEqual([...retiring.sessionIds], [last])
         const rowAfterDelete = (await request('scan')).entries.find(row => row.sessionId === last)
         assert.equal(rowAfterDelete.workspaceMemberCount, 1)
+        // Simulate an orphan subagent (bare UUID) left behind by the deleted `first` chat.
+        const orphanSub = randomUUID()
+        const subWriter = await persistence.create(buildSessionHeader(orphanSub, {
+          cwd: retired, origin: 'subagent', parentSession: first,
+        }))
+        await subWriter.flush()
+        await subWriter.close()
+        const blockedByOrphan = await request('workspace-preview', { sessionId: last, restart: false, removeWorkspace: true }, 409)
+        assert.equal(blockedByOrphan.code, 'WORKSPACE_SHARED')
+        assert.equal(blockedByOrphan.detail?.kind, 'orphan-subagents')
+        assert.equal(blockedByOrphan.detail?.orphanCount, 1)
+        const subReview = await request('history', { action: 'preview' })
+        assert.ok(subReview.orphans.some(item => item.id === orphanSub), JSON.stringify(subReview))
+        const subClean = await request('history', { action: 'clean', token: subReview.token })
+        assert.equal(subClean.ok, true, JSON.stringify(subClean))
+        assert.equal(subClean.cleaned, 1)
+        assert.equal(await persistence.stat(orphanSub), undefined)
         if (registry.environments) {
           // In 0.4 an additional resource in another environment may point to
           // the very same folder. It must invalidate an existing preview.
@@ -212,13 +278,56 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
         assert.equal(result.ok, true, JSON.stringify(result))
         assert.deepEqual(result.results.map(item => item.reason), ['archived', 'deferred'])
         assert.equal(result.search, search ? 'synced' : 'disabled')
-        if (search) assert.ok(!indexed(cold) && indexed(keep))
+        if (search) {
+          assert.ok(!indexed(cold) && indexed(keep))
+          if (useSessionSearch) {
+            const afterCold = await ctx.sessionSearch.search({ query: `searchable-token-${cold}`, limit: 5 })
+            assert.equal(afterCold.items.length, 0, JSON.stringify(afterCold))
+            const stillKeep = await ctx.sessionSearch.search({ query: `searchable-token-${keep}`, limit: 5 })
+            assert.ok(stillKeep.items.some(hit => hit.sessionId === keep), JSON.stringify(stillKeep))
+          }
+        }
+        assert.ok(deletedEvents.includes(cold) && deletedEvents.includes(first) && deletedEvents.includes(last), JSON.stringify(deletedEvents))
         assert.equal(await persistence.stat(cold), undefined)
         assert.equal(await readFile(finder, 'utf8'), 'finder')
         assert.equal(await readFile(sidecar, 'utf8'), 'sidecar')
         const idleLog = (await persistence.stat(idle)).location.path
         await writeFile(path.join(path.dirname(idleLog), 'desktop.ini'), 'explorer')
         assert.ok((await request('scan')).entries.every(row => row.pending))
+        if (typeof registry.deleteSession === 'function') {
+          // External permanent deletion via 0.4 workspaceRegistry.deleteSession() clears pending restart state.
+          const external = id()
+          const extData = await ctx.sessionData.create(makeHeader(external))
+          const extSession = ctx.sessions.prepare(extData, { mode: 'create' })
+          await extData.flush()
+          const detachExt = ctx.sessions.enter(extSession)
+          ctx.sessions.announce(extSession)
+          const leaveExt = ctx.agents.enter({ id: external, session: extSession, status: 'idle' })
+          let closedExt = false
+          const stopDispose = ctx.on('workspace/session-stop', async ({ sessionIds }) => {
+            if (!sessionIds.includes(external) || closedExt) return
+            closedExt = true
+            await extData.close()
+            leaveExt()
+            detachExt()
+          })
+          try {
+            await workspace.attachSession(external)
+            await registry.archiveSession(external)
+            const queuedExt = await request('delete', { sessionIds: [external], restartIds: [external] })
+            assert.equal(queuedExt.ok, true, JSON.stringify(queuedExt))
+            assert.equal((await request('scan')).entries.find(e => e.sessionId === external)?.pending, true)
+            await registry.deleteSession(external)
+            assert.equal((await request('scan')).entries.find(e => e.sessionId === external), undefined)
+          } finally {
+            stopDispose()
+            if (!closedExt) {
+              await extData.close()
+              leaveExt()
+              detachExt()
+            }
+          }
+        }
       } finally {
         await data.close()
         leave()
@@ -242,12 +351,86 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
       } else {
         assert.deepEqual(await readdir(dedicated), [])
         assert.deepEqual([...projectWorkspace.sessionIds], [])
+        await writeFile(path.join(dedicated, 'leftover.txt'), 'leftover')
+        const emptyList = await request('empty-workspaces', { action: 'list' })
+        assert.equal(emptyList.ok, true)
+        assert.equal(emptyList.workspaces.length, 1)
+        assert.equal(emptyList.workspaces[0].id, projectWorkspace.id)
+        assert.equal(emptyList.workspaces[0].eligible, true)
+        const emptyPreview = await request('empty-workspaces', {
+          action: 'preview', workspaceId: projectWorkspace.id, removeWorkspace: true,
+        })
+        assert.equal(emptyPreview.preview.files, 1)
+        const emptyRemoved = await request('empty-workspaces', {
+          action: 'clean', workspaceId: projectWorkspace.id,
+          token: emptyPreview.token, name: emptyPreview.preview.name, removeWorkspace: true,
+        })
+        assert.equal(emptyRemoved.ok, true, JSON.stringify(emptyRemoved))
+        assert.equal(emptyRemoved.workspaceRemoved, true)
+        await assert.rejects(readdir(dedicated), { code: 'ENOENT' })
+        assert.equal(registry.get(projectWorkspace.id), undefined)
       }
-      assert.equal(registry.list().length, scope.removeWorkspace ? 1 : 2)
+      assert.equal(registry.list().length, 1)
       assert.equal(await persistence.stat(project), undefined)
     }
     assert.ok(await persistence.stat(keep))
     console.log(`${compression} ${phase}: passed`)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+}
+
+async function verifySqlitePersistenceFailClosed(root) {
+  const ctx = new Context()
+  const routes = new Map()
+  function mount(name, config) {
+    const pkg = installed(`dsh-${name}`)
+    return ctx.plugin(pkg.default ?? pkg, config).await()
+  }
+  async function request(action, body = {}, expectedStatus = 200) {
+    const req = Readable.from([Buffer.from(JSON.stringify(body))])
+    req.method = 'POST'
+    req.headers = { host: 'localhost', 'content-type': 'application/json' }
+    let result, status
+    await routes.get(`/dsh-purge-archived/${action}`)(req, {
+      writeHead(value) { status = value },
+      end(text) { result = JSON.parse(text) },
+    }, { principal: { kind: 'owner' }, signal: new AbortController().signal })
+    assert.equal(status, expectedStatus, JSON.stringify(result))
+    return result
+  }
+  try {
+    await mount('storage')
+    await mount('storage-json', { root: path.join(root, 'kv') })
+    await mount('storage-domain', { backend: 'json' })
+    await mount('session-store')
+    await mount('session-persistence-sqlite', { root: path.join(root, 'sqlite-sessions') })
+    await mount('session-data-persisted')
+    await mount('session-projection')
+    await mount('session-projection-cache', { writeEveryEvents: 200, writeIntervalMs: 5000 })
+    await mount('agent')
+    await mount('workspace')
+    await mount('session-query-sqlite', { path: ':memory:', openAt: 'never' })
+    ctx.provide('webServer', { register(route) { routes.set(route.path, route.handler); return () => routes.delete(route.path) } })
+    ctx.provide('schedule', {})
+    await ctx.plugin(plugin).await()
+    const dir = path.join(root, 'proj')
+    await mkdir(dir)
+    const ws = await ctx.workspaceRegistry.create(dir, 'sqlite-proj')
+    const sid = id()
+    const writer = await ctx.sessionPersistence.create(buildSessionHeader(sid, { cwd: dir }))
+    await writer.flush()
+    await writer.close()
+    await ws.attachSession(sid)
+    await ctx.workspaceRegistry.archiveSession(sid)
+    const scan = await request('scan')
+    assert.equal(scan.deletionAvailable, false)
+    assert.equal(scan.entries.length, 1)
+    const del = await request('delete', { sessionId: sid })
+    assert.equal(del.ok, false)
+    assert.equal(del.results[0].code, 'UNSUPPORTED_SAFE_DELETE')
+    assert.ok(await ctx.sessionPersistence.stat(sid))
+    console.log('sqlite persistence fail-closed: passed')
   } finally {
     await ctx.fiber.dispose()
   }
@@ -274,10 +457,26 @@ if (process.argv.length === 2) {
       await rm(root, { recursive: true, force: true })
     }
   }
+  if (hasSqlitePersistence) {
+    const root = await mkdtemp(path.join(temp, prefix))
+    try {
+      const child = spawnSync(process.execPath, [import.meta.filename, root, 'sqlite-fail-closed'], {
+        stdio: 'inherit', timeout: 30000, windowsHide: true,
+      })
+      if (child.error) throw child.error
+      assert.equal(child.status, 0, 'sqlite-fail-closed process failed')
+    } finally {
+      assert.equal(path.dirname(root), temp)
+      assert.ok(path.basename(root).startsWith(prefix))
+      assert.equal(await realpath(root), root)
+      await rm(root, { recursive: true, force: true })
+    }
+  }
 } else {
   const [root, phase, compression, ...ids] = process.argv.slice(2)
   assert.equal(path.dirname(root), temp)
   assert.ok(path.basename(root).startsWith(prefix))
   assert.equal(await realpath(root), root)
-  await host(root, phase, ids, compression)
+  if (phase === 'sqlite-fail-closed') await verifySqlitePersistenceFailClosed(root)
+  else await host(root, phase, ids, compression)
 }

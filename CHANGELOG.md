@@ -1,5 +1,41 @@
 # Changelog / 更新记录
 
+## 1.5.2
+
+### 中文
+
+- 将 `engines.dsh` 放宽至 `^0.3.0-rc.3 || ^0.4.0-alpha.1`，覆盖 `0.4.0-alpha.2`、`0.4.0-alpha.3`、`0.4.0-rc.1` 及 `0.4.x` 后续版本，修复插件市场升级前检查的 0.4 兼容性提示。
+- 适配 DSH `0.4.0-alpha.2`–`0.4.0-rc.1` 的独立全文搜索服务 `ctx.sessionSearch`（`@deepseek-ai/dsh-session-search-sqlite`）：在永久删除、重启删除和已删除对话残留清理后通过 `sessionPersistence.drainFlushed()` 与 `sessionSearch.searchSession()` / `stream()` 同步新的本地搜索索引，解决默认 `0.4.0-rc.1` 因 `session-query-sqlite` 固定 `openAt: never` 而始终显示「搜索已关闭」且无法同步搜索索引的问题；同时保留对 `0.3.x` 与 `0.4.0-alpha.1` 旧版 `ctx.sessionQuery` 索引的兼容支持。
+- 适配 DSH `0.4.0-rc.1` 的 `workspace/session-deleted` 生命周期事件：在永久删除归档对话或孤立子代理日志后派发该事件通知宿主监听方，并监听外部 `workspaceRegistry.deleteSession()` 触发的 `workspace/session-deleted` 事件以自动清理对应的待重启队列和预览缓存。
+- 在 `dsh.compatibility.dshReleases` 中新增 `0.4.0-rc.1` 兼容标记，细化不可删除存储后端（如 SQLite 会话持久化）的提示文案，并扩展针对 DSH `0.4.0-rc.1` 的隔离集成测试。
+
+### English
+
+- Broaden `engines.dsh` to `^0.3.0-rc.3 || ^0.4.0-alpha.1` to cover `0.4.0-alpha.2`, `0.4.0-alpha.3`, `0.4.0-rc.1`, and later `0.4.x` releases, resolving pre-upgrade compatibility warnings in the plugin market.
+- Support the standalone `ctx.sessionSearch` service (`@deepseek-ai/dsh-session-search-sqlite`) introduced in DSH `0.4.0-alpha.2`–`0.4.0-rc.1`: reconcile deleted sessions and cleaned residue via `sessionPersistence.drainFlushed()` and `sessionSearch.searchSession()` / `stream()` instead of falsely reporting search disabled when `session-query-sqlite` uses `openAt: never`, while preserving legacy `ctx.sessionQuery` support for `0.3.x` and `0.4.0-alpha.1`.
+- Emit `workspace/session-deleted` after permanently deleting archived chats or orphan subagent logs, and listen to `workspace/session-deleted` so external deletions through `workspaceRegistry.deleteSession()` cancel any pending restart requests and stale previews.
+- Declare `0.4.0-rc.1` in `dsh.compatibility.dshReleases`, clarify refusal copy for non-deletable storage backends (such as SQLite session persistence), and expand isolated integration tests against DSH `0.4.0-rc.1`.
+
+## 1.5.1
+
+### 中文
+
+- 将 `engines.dsh` 放宽至 `^0.3.0-rc.3 || 0.4.0-alpha.1`，并在 `dsh.compatibility.dshReleases` 中补回 `0.3.0-rc.3` 与 `0.3.0-rc.4`；在残留清理中对缺失 `pinnedSessionIds` 或 `sessionPersistence.identity` 的环境做兼容降级。
+- 新增「清理空工作区」入口（归档列表为空时亦可使用），支持扫描已无对话的独占工作区，复用路径保护、目录指纹预览与输入文件夹名二次确认流程，清空残留文件或连同根目录与 DSH 登记一并移除。
+- 细化 `WORKSPACE_SHARED` 占用诊断，明确区分重叠工作区名称、已删对话留下的孤立子代理日志、当前对话自身的子代理日志与其他会话，并在弹窗中提供直达「检查已删除对话残留」的快捷按钮。
+- 「检查已删除对话残留」支持检测与持锁清理父对话已删除的孤立子代理/派生会话日志（含裸 UUID 会话、嵌套子代理及关联投影缓存），同时支持同一工作区内多条已核实缺失的隐藏成员成组清理，清理后即可正常清空或移除工作区。
+- 清理面板新增工作区标签显示、标题/工作区/会话 ID 搜索、状态筛选、按时间/大小/工作区排序及归档状态变更自动刷新；会话右键菜单补充图标与分隔线。
+- 稳定性与安全加固：扫描与停机队列串行化并复用 `sessionPersistence.list()`；优化深层目录符号链接校验，允许大小写不敏感系统上仅大小写不同的 `cwd` 与嵌套同名目录；检查活跃会话 `workingDirectory`；宽容 5 分钟内轻微时钟回拨；严格校验 `Sec-Fetch-Site` 与请求字段；修复焦点恢复、单选组焦点陷阱、关闭弹窗中止请求及 `CLEANUP_INCOMPLETE` 保留已删除工作区提示等问题。
+
+### English
+
+- Broaden `engines.dsh` to `^0.3.0-rc.3 || 0.4.0-alpha.1` and restore `0.3.0-rc.3` and `0.3.0-rc.4` in `dsh.compatibility.dshReleases`, with graceful fallbacks in residue cleanup when `pinnedSessionIds` or `sessionPersistence.identity` is omitted.
+- Add **Clean up empty workspaces** (available even when the archive is empty) to review and empty or remove dedicated workspaces with no remaining chats, reusing all safety guards, tree fingerprinting and typed folder-name confirmation.
+- Report structured `WORKSPACE_SHARED` blocker details distinguishing overlapping workspace names, orphan subagent logs from deleted chats, child subagent logs of the chat being deleted, and other sessions, with an inline **Check deleted chat residue** shortcut in the dialog.
+- Extend **Check deleted chat residue** to detect and lock-delete verified orphan derived session logs (including bare-UUID subagents, nested subagent chains and their projection caches) whose parent chat is confirmed absent, and support atomic grouped cleanup for multiple verified-absent hidden workspace members.
+- Add workspace tags, search, status filtering, sorting (last activity, size, workspace) and automatic refresh on archive updates to the cleanup page, plus a separator and trash icon on the session menu item.
+- Harden reliability and safety: serialize scans behind mutations and reuse `sessionPersistence.list()`; optimize in-tree symlink verification, allow case-differing `cwd` on case-insensitive systems and nested folders sharing protected top-level names; check live session `workingDirectory`; tolerate minor backward clock skew (up to 5 minutes) for restart requests; enforce `Sec-Fetch-Site` and strict request keys; fix focus restoration, radio-group focus trapping, aborting in-flight scan on dialog close, and preserving `workspaceRemoved` in `CLEANUP_INCOMPLETE` messages.
+
 ## 1.5.0
 
 ### 中文

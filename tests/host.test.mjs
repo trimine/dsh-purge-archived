@@ -223,7 +223,7 @@ async function fixture(t, options = {}) {
     archived,
     cache,
     calls,
-    ctx, records, reload,
+    ctx, listeners, records, reload,
     get closeCount() {
       return closeCount
     },
@@ -1173,4 +1173,624 @@ test('expired workspace confirmation cannot delete the chat or its files', async
     assert.equal(result.results[0].code, 'WORKSPACE_CONFIRMATION_REQUIRED')
   } finally { clock.mock.restore() }
   assert.ok(await exists(f.log) && await exists(path.join(f.work, '.hidden')))
+})
+
+const THIRD = 'session-cccccccc-1111-2222-3333-444444444444'
+
+test('multiple verified absent hidden members in one workspace are reviewed and cleaned together', async t => {
+  const opts = { pins: [OTHER, THIRD] }
+  const f = await orphan(t, opts)
+  f.cache.set(THIRD, { rows: { title: 'also gone' } })
+  let durableMembers = [OTHER, THIRD]
+  const get = f.ctx.storageDomain.get
+  f.ctx.storageDomain.get = name => name === 'workspace' ? {
+    table: () => ({ get: () => ({ sessionIds: [...durableMembers] }) }),
+  } : get(name)
+  const origList = f.ctx.workspaceRegistry.list
+  f.ctx.workspaceRegistry.list = () => origList().map(ws => ({
+    ...ws,
+    detachSession: async (id) => {
+      f.calls.detach.push(id)
+      // Simulate DSH WorkspaceEntity.mutate pruning all filtered hidden members.
+      durableMembers = []
+    },
+  }))
+  const plan = await historyPreview(f)
+  assert.equal(plan.status, 200)
+  assert.deepEqual(plan.rows.map(r => r.id).sort(), [OTHER, THIRD].sort())
+  const result = await historyClean(f, plan)
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(result.cleaned, 2)
+  assert.equal(result.skipped + result.failed, 0)
+  assert.deepEqual(durableMembers, [])
+  assert.deepEqual(opts.pins, [])
+  assert.equal(f.cache.has(OTHER), false)
+  assert.equal(f.cache.has(THIRD), false)
+  assert.equal(f.calls.detach.length, 1, 'second sibling recognizes batch detach without failing digest')
+})
+
+test('if a hidden sibling stops being absent before history clean, workspace detach is refused', async t => {
+  const f = await orphan(t)
+  f.cache.set(THIRD, { rows: {} })
+  let durableMembers = [OTHER, THIRD]
+  const get = f.ctx.storageDomain.get
+  f.ctx.storageDomain.get = name => name === 'workspace' ? {
+    table: () => ({ get: () => ({ sessionIds: [...durableMembers] }) }),
+  } : get(name)
+  const plan = await historyPreview(f)
+  assert.equal(plan.rows.length, 2)
+  f.archived.add(THIRD)
+  const result = await historyClean(f, plan)
+  assert.equal(result.cleaned, 0)
+  assert.equal(f.calls.detach.length, 0)
+  assert.ok(f.cache.has(OTHER) && f.cache.has(THIRD))
+})
+
+test('0.4 native deletion maps workspacePlan.guard() errors to workspace codes', async t => {
+  const options = { workspace: true }
+  const f = await fixture(t, options)
+  let released = 0, deleted = 0
+  f.ctx.sessionPersistence.capabilities = () => ({ delete: true })
+  f.ctx.sessionPersistence.reserveDeletion = async () => {
+    options.activity = () => { options.members = [ID, OTHER]; return [] }
+    return { delete: async () => { deleted++ }, release: async () => { released++ } }
+  }
+  const plan = await previewRemoval(f)
+  const result = await confirmRemoval(f, plan)
+  assert.equal(result.results[0].code, 'WORKSPACE_SHARED')
+  assert.equal(deleted, 0)
+  assert.equal(released, 1)
+  assert.ok(await exists(f.log) && await exists(f.work))
+})
+
+test('scan serializes behind delete and stopping returns 503 without hanging', async t => {
+  let releaseOpen
+  const f = await fixture(t, {
+    onOpen: () => new Promise(resolve => { releaseOpen = resolve }),
+  })
+  const deleting = f.request('delete', { sessionIds: [ID] })
+  while (!releaseOpen) await new Promise(resolve => setImmediate(resolve))
+  const scanning = f.request('scan', {})
+  releaseOpen()
+  const [delResult, scanResult] = await Promise.all([deleting, scanning])
+  assert.equal(delResult.ok, true)
+  assert.equal(scanResult.ok, true)
+  assert.equal(scanResult.entries.length, 0, 'scan waits for in-flight delete to finish')
+
+  // Verify stopping returns 503 immediately instead of hanging queued requests.
+  let releaseSecond
+  const g = await fixture(t, {
+    onOpen: () => new Promise(resolve => { releaseSecond = resolve }),
+  })
+  const inFlight = g.request('delete', { sessionIds: [ID] })
+  while (!releaseSecond) await new Promise(resolve => setImmediate(resolve))
+  const queuedHistory = g.request('history', { action: 'preview' })
+  const reloading = g.reload()
+  releaseSecond()
+  const [, historyRes] = await Promise.all([inFlight, queuedHistory, reloading])
+  assert.equal(historyRes.status, 503)
+  assert.equal(historyRes.code, 'SERVICE_UNAVAILABLE')
+})
+
+test('case-differing cwd on case-insensitive OS and nested project named media are allowed', async t => {
+  const f = await fixture(t, { workspace: true })
+  const mediaDir = path.join(path.dirname(f.work), 'nested-app', 'media')
+  await fs.mkdir(mediaDir, { recursive: true })
+  await fs.writeFile(path.join(mediaDir, 'asset.txt'), 'ok')
+  const altCaseCwd = process.platform === 'win32'
+    ? mediaDir[0].toLowerCase() + mediaDir.slice(1).replace('media', 'MEDIA')
+    : mediaDir
+  const g = await fixture(t, { workspace: true, workspacePath: mediaDir, cwd: altCaseCwd })
+  const plan = await previewWork(g)
+  assert.equal(plan.status, 200, JSON.stringify(plan))
+  assert.equal(plan.preview.files, 1)
+  const res = await confirmWork(g, plan)
+  assert.equal(res.ok, true, JSON.stringify(res))
+  assert.deepEqual(await fs.readdir(mediaDir), [])
+})
+
+test('live session workingDirectory inside workspace blocks workspace preview', async t => {
+  const f = await fixture(t, { workspace: true })
+  f.ctx.sessions.list = () => [{ id: OTHER, header: { id: OTHER, cwd: os.tmpdir() } }]
+  f.ctx.workingDirectory = { get: () => path.join(f.work, 'sub') }
+  const res = await previewWork(f)
+  assert.equal(res.status, 409)
+  assert.equal(res.code, 'WORKSPACE_SHARED')
+})
+
+test('CLEANUP_INCOMPLETE preserves workspaceRemoved after successful workspace deletion', async t => {
+  const options = { workspace: true, fail: 'cache' }
+  const f = await fixture(t, options)
+  const plan = await previewRemoval(f)
+  const outcome = await confirmRemoval(f, plan)
+  assert.equal(outcome.results[0].code, 'CLEANUP_INCOMPLETE')
+  assert.equal(outcome.results[0].workspaceRemoved, true)
+  assert.equal(await exists(f.work), false)
+})
+
+test('minor backward clock skew preserves pending restart request while large skew drops with warning', async t => {
+  const warnings = []
+  const options = { status: 'idle' }
+  const f = await fixture(t, options)
+  f.ctx.logger.warn = msg => warnings.push(msg)
+  assert.equal((await defer(f)).ok, true)
+  // 2 minutes ahead (small NTP backward jump): tolerated and executed on restart.
+  f.records.get(ID).confirmedAt = Date.now() + 2 * 60 * 1000
+  options.status = undefined
+  await f.reload(true)
+  assert.equal(await exists(f.log), false)
+
+  const options2 = { status: 'idle' }
+  const g = await fixture(t, options2)
+  const warnings2 = []
+  g.ctx.logger.warn = msg => warnings2.push(msg)
+  assert.equal((await defer(g)).ok, true)
+  // 10 minutes ahead: dropped with sanitized warning.
+  g.records.get(ID).confirmedAt = Date.now() + 10 * 60 * 1000
+  options2.status = undefined
+  await g.reload(true)
+  assert.equal(await exists(g.log), true)
+  assert.ok(warnings2.some(line => line.includes('CLOCK_SKEW')))
+})
+
+test('Sec-Fetch-Site cross-site and unknown delete keys are rejected', async t => {
+  const options = { headers: { 'sec-fetch-site': 'cross-site' } }
+  const f = await fixture(t, options)
+  assert.equal((await f.request('scan', {})).status, 403)
+  options.headers = {}
+  assert.equal((await f.request('delete', { sessionId: ID, unknownField: true })).status, 400)
+  assert.equal((await f.request('cancel', { sessionId: ID, restartIds: [ID] })).status, 400)
+})
+
+test('scan reuses sessionPersistence.list() snapshots without redundant stat() calls', async t => {
+  const f = await fixture(t)
+  let statCalls = 0
+  const snap = await f.stat(ID)
+  f.ctx.sessionPersistence.list = async () => [snap]
+  f.ctx.sessionPersistence.stat = async () => { statCalls++; return snap }
+  const scan = await f.request('scan', {})
+  assert.equal(scan.ok, true)
+  assert.equal(scan.entries.length, 1)
+  assert.equal(scan.entries[0].logFound, true)
+  assert.equal(statCalls, 0)
+})
+
+test('history preview only sets more=true when an eligible entry exists past the limit', async t => {
+  const f = await fixture(t)
+  for (let i = 0; i < 100; i++) f.cache.set(`session-dddddddd-1111-2222-3333-${String(i).padStart(12, '0')}`, { rows: {} })
+  // 101st candidate is archived (ineligible), so more must remain false.
+  const plan = await historyPreview(f)
+  assert.equal(plan.rows.length, 100)
+  assert.equal(plan.more, false)
+})
+
+test('history index probe accepts a real SQLite file behind a symlinked ancestor directory', async t => {
+  const f = await fixture(t)
+  const realDir = path.join(path.dirname(f.directory), 'real-idx')
+  const linkDir = path.join(path.dirname(f.directory), 'link-idx')
+  await fs.mkdir(realDir)
+  const dbFile = path.join(realDir, 'search.sqlite')
+  await fs.writeFile(dbFile, 'sqlite-bytes')
+  await fs.symlink(realDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir')
+  try {
+    f.ctx.sessionQuery.config = { openAt: 'startup', path: path.join(linkDir, 'search.sqlite') }
+    f.ctx.sessionQuery.searchSessions = async () => ({ items: [] })
+    const plan = await historyPreview(f)
+    assert.equal(plan.search, 'ready')
+  } finally {
+    if (process.platform === 'win32') await fs.rmdir(linkDir)
+    else await fs.unlink(linkDir)
+  }
+})
+
+test('empty-workspaces lists, previews, empties, and removes an empty workspace with leftover files', async t => {
+  // Empty folder only (keeps root and registration).
+  const f = await fixture(t, { workspace: true, members: [], unarchived: true, missingLog: true })
+  const list = await f.request('empty-workspaces', { action: 'list' })
+  assert.equal(list.status, 200, JSON.stringify(list))
+  assert.equal(list.ok, true)
+  assert.equal(list.workspaces.length, 1)
+  assert.equal(list.workspaces[0].id, 'ws-1')
+  assert.equal(list.workspaces[0].eligible, true)
+  assert.equal(list.workspaces[0].canRemove, true)
+
+  const preview = await f.request('empty-workspaces', { action: 'preview', workspaceId: 'ws-1' })
+  assert.equal(preview.status, 200, JSON.stringify(preview))
+  assert.equal(preview.preview.files, 2)
+  assert.equal(preview.preview.directories, 1)
+  assert.equal(preview.preview.removeWorkspace, undefined)
+
+  // Scope mismatch (empty-only token cannot remove workspace).
+  const mismatch = await f.request('empty-workspaces', {
+    action: 'clean', workspaceId: 'ws-1', token: preview.token, name: preview.preview.name, removeWorkspace: true,
+  })
+  assert.equal(mismatch.status, 409)
+  assert.equal(mismatch.code, 'WORKSPACE_CONFIRMATION_REQUIRED')
+  assert.equal(await exists(path.join(f.work, 'sub', 'example.txt')), true)
+
+  // Re-preview and empty folder.
+  const preview2 = await f.request('empty-workspaces', { action: 'preview', workspaceId: 'ws-1' })
+  const cleaned = await f.request('empty-workspaces', {
+    action: 'clean', workspaceId: 'ws-1', token: preview2.token, name: preview2.preview.name,
+  })
+  assert.equal(cleaned.status, 200, JSON.stringify(cleaned))
+  assert.equal(cleaned.ok, true)
+  assert.equal(cleaned.workspaceRemoved, false)
+  assert.equal(await exists(f.work), true)
+  assert.deepEqual(await fs.readdir(f.work), [])
+  assert.equal(f.ctx.workspaceRegistry.list().length, 1)
+
+  // Full removal (deletes files, root folder, and registration).
+  const g = await fixture(t, { workspace: true, members: [], unarchived: true, missingLog: true })
+  const rmPreview = await g.request('empty-workspaces', { action: 'preview', workspaceId: 'ws-1', removeWorkspace: true })
+  assert.equal(rmPreview.status, 200, JSON.stringify(rmPreview))
+  assert.equal(rmPreview.preview.removeWorkspace, true)
+  const removed = await g.request('empty-workspaces', {
+    action: 'clean', workspaceId: 'ws-1', token: rmPreview.token, name: rmPreview.preview.name, removeWorkspace: true,
+  })
+  assert.equal(removed.status, 200, JSON.stringify(removed))
+  assert.equal(removed.ok, true)
+  assert.equal(removed.workspaceRemoved, true)
+  assert.equal(await exists(g.work), false)
+  assert.equal(g.ctx.workspaceRegistry.list().length, 0)
+})
+
+test('empty-workspaces rejects residue, shared sessions, file changes, and malformed payloads', async t => {
+  // Hidden durable member blocks empty workspace cleanup with WORKSPACE_RESIDUE.
+  const f = await fixture(t, { workspace: true, members: [], unarchived: true, missingLog: true })
+  const origGet = f.ctx.storageDomain.get
+  f.ctx.storageDomain.get = name => name === 'workspace'
+    ? { table: () => ({ get: id => id === 'ws-1' ? { sessionIds: [OTHER] } : undefined }) }
+    : origGet(name)
+  const listResidue = await f.request('empty-workspaces', { action: 'list' })
+  assert.equal(listResidue.status, 200)
+  assert.equal(listResidue.workspaces[0].eligible, false)
+  assert.equal(listResidue.workspaces[0].code, 'WORKSPACE_RESIDUE')
+  const prevResidue = await f.request('empty-workspaces', { action: 'preview', workspaceId: 'ws-1' })
+  assert.equal(prevResidue.status, 409)
+  assert.equal(prevResidue.code, 'WORKSPACE_RESIDUE')
+
+  // File added after preview aborts clean without deleting.
+  const g = await fixture(t, { workspace: true, members: [], unarchived: true, missingLog: true })
+  const plan = await g.request('empty-workspaces', { action: 'preview', workspaceId: 'ws-1' })
+  assert.equal(plan.status, 200)
+  await fs.writeFile(path.join(g.work, 'late.txt'), 'new')
+  const aborted = await g.request('empty-workspaces', {
+    action: 'clean', workspaceId: 'ws-1', token: plan.token, name: plan.preview.name,
+  })
+  assert.equal(aborted.status, 409)
+  assert.equal(aborted.code, 'WORKSPACE_CHANGED')
+  assert.equal(await exists(path.join(g.work, 'late.txt')), true)
+  assert.equal(await exists(path.join(g.work, 'sub', 'example.txt')), true)
+
+  // Snapshot with cwd inside workspace marks it shared.
+  const h = await fixture(t, {
+    workspace: true, members: [], unarchived: true, missingLog: true,
+    snapshots: [{ header: { id: OTHER, cwd: path.join(g.work, 'sub') } }],
+  })
+  h.ctx.sessionPersistence.list = async () => [{ header: { id: OTHER, cwd: h.work } }]
+  const listShared = await h.request('empty-workspaces', { action: 'list' })
+  assert.equal(listShared.workspaces[0].eligible, false)
+  assert.equal(listShared.workspaces[0].code, 'WORKSPACE_SHARED')
+
+  // Malformed requests return 400.
+  assert.equal((await g.request('empty-workspaces', { action: 'unknown' })).status, 400)
+  assert.equal((await g.request('empty-workspaces', { action: 'list', extra: 1 })).status, 400)
+  assert.equal((await g.request('empty-workspaces', { action: 'preview', workspaceId: 'ws-1', path: g.work })).status, 400)
+  assert.equal((await g.request('empty-workspaces', { action: 'clean', workspaceId: 'ws-1', token: 't' })).status, 400)
+})
+
+test('history cleanup degrades gracefully when pinnedSessionIds or persistence identity is omitted', async t => {
+  const f = await fixture(t, { unarchived: true, missingLog: true })
+  Object.defineProperty(f.ctx.workspaceRegistry, 'pinnedSessionIds', { get: () => undefined, configurable: true })
+  delete f.ctx.sessionPersistence.identity
+  const preview = await f.request('history', { action: 'preview' })
+  assert.equal(preview.status, 200, JSON.stringify(preview))
+  assert.equal(preview.rows.length, 1)
+  assert.equal(preview.rows[0].id, ID)
+  assert.equal(preview.rows[0].pin, false)
+  const cleaned = await f.request('history', { action: 'clean', token: preview.token })
+  assert.equal(cleaned.status, 200, JSON.stringify(cleaned))
+  assert.equal(cleaned.cleaned, 1)
+})
+
+test('WORKSPACE_SHARED reports specific blocker details for workspaces, orphan subagents, own subagents, and sessions', async t => {
+  const SUB_ORPHAN = 'd856e13a-c0bb-400f-904f-a3d98d700a32'
+  const SUB_OWN = 'ff39664b-18f1-483d-849e-b268d45c4989'
+  const DELETED_PARENT = 'session-c12c944e-b96c-4e44-b11a-72edc6c05bd4'
+
+  // 1. Overlapping workspace.
+  const f1 = await fixture(t, { workspace: true })
+  f1.ctx.workspaceRegistry.list = () => [
+    { id: 'ws-1', title: 'main', path: f1.work, sessionIds: [ID], detachSession: async () => {} },
+    { id: 'ws-2', title: 'Nested App', path: path.join(f1.work, 'sub'), sessionIds: [], detachSession: async () => {} },
+  ]
+  const overlap = await previewRemoval(f1)
+  assert.equal(overlap.status, 409)
+  assert.equal(overlap.code, 'WORKSPACE_SHARED')
+  assert.equal(overlap.detail.kind, 'workspaces')
+  assert.deepEqual(overlap.detail.workspaces, [{ id: 'ws-2', title: 'Nested App' }])
+
+  // 2. Orphan subagent only.
+  const f2 = await fixture(t, { workspace: true })
+  const mainSnap = await f2.stat(ID)
+  f2.ctx.sessionPersistence.list = async () => [
+    mainSnap,
+    { header: { id: SUB_ORPHAN, version: 4, createdAt: 2, cwd: f2.work, origin: 'subagent', parentSession: DELETED_PARENT } },
+  ]
+  const orphanRes = await previewRemoval(f2)
+  assert.equal(orphanRes.code, 'WORKSPACE_SHARED')
+  assert.equal(orphanRes.detail.kind, 'orphan-subagents')
+  assert.equal(orphanRes.detail.orphanCount, 1)
+  assert.deepEqual(orphanRes.detail.orphanIds, [SUB_ORPHAN])
+
+  // 3. Own subagent belonging to the chat being deleted.
+  f2.ctx.sessionPersistence.list = async () => [
+    mainSnap,
+    { header: { id: SUB_OWN, version: 4, createdAt: 2, cwd: f2.work, origin: 'subagent', parentSession: ID } },
+  ]
+  const ownRes = await previewRemoval(f2)
+  assert.equal(ownRes.code, 'WORKSPACE_SHARED')
+  assert.equal(ownRes.detail.kind, 'own-subagents')
+  assert.equal(ownRes.detail.ownSubagentCount, 1)
+  assert.deepEqual(ownRes.detail.ownSubagentIds, [SUB_OWN])
+
+  // 4. Both orphan subagent and own subagent.
+  f2.ctx.sessionPersistence.list = async () => [
+    mainSnap,
+    { header: { id: SUB_ORPHAN, version: 4, createdAt: 2, cwd: f2.work, origin: 'subagent', parentSession: DELETED_PARENT } },
+    { header: { id: SUB_OWN, version: 4, createdAt: 2, cwd: f2.work, origin: 'subagent', parentSession: ID } },
+  ]
+  const bothRes = await previewRemoval(f2)
+  assert.equal(bothRes.code, 'WORKSPACE_SHARED')
+  assert.equal(bothRes.detail.kind, 'subagents')
+  assert.equal(bothRes.detail.orphanCount, 1)
+  assert.equal(bothRes.detail.ownSubagentCount, 1)
+
+  // 5. Forked normal chat (origin undefined) is treated as an unrelated session, never an orphan subagent.
+  f2.ctx.sessionPersistence.list = async () => [
+    mainSnap,
+    { header: { id: OTHER, version: 4, createdAt: 2, cwd: f2.work, parentSession: DELETED_PARENT } },
+  ]
+  const forkRes = await previewRemoval(f2)
+  assert.equal(forkRes.code, 'WORKSPACE_SHARED')
+  assert.equal(forkRes.detail.kind, 'sessions')
+  assert.equal(forkRes.detail.otherCount, 1)
+  assert.equal(forkRes.detail.orphanCount, 0)
+})
+
+test('history cleans verified orphan subagent logs (including bare UUIDs and grandchildren) and unblocks workspace removal', async t => {
+  const SUB1 = 'd856e13a-c0bb-400f-904f-a3d98d700a32'
+  const SUB2 = 'ff39664b-18f1-483d-849e-b268d45c4989'
+  const LIVE_SUB = '0bd10e93-df5b-4d20-936a-68dc97885abb'
+  const FORK_CHAT = 'session-cccccccc-1111-2222-3333-444444444444'
+  const DELETED_PARENT = 'session-c12c944e-b96c-4e44-b11a-72edc6c05bd4'
+  const f = await fixture(t, { workspace: true, members: [], unarchived: true, missingLog: true })
+  const baseDir = path.dirname(f.directory)
+  const sub1Dir = path.join(baseDir, SUB1)
+  const sub2Dir = path.join(baseDir, SUB2)
+  const liveSubDir = path.join(baseDir, LIVE_SUB)
+  const forkDir = path.join(baseDir, FORK_CHAT)
+  const liveParentDir = path.join(baseDir, OTHER)
+  for (const dir of [sub1Dir, sub2Dir, liveSubDir, forkDir, liveParentDir]) await fs.mkdir(dir, { recursive: true })
+  const files = new Map([
+    [SUB1, { path: path.join(sub1Dir, 'session.v4.jsonl.zstd'), header: { id: SUB1, version: 4, createdAt: 10, cwd: f.work, origin: 'subagent', parentSession: DELETED_PARENT } }],
+    [SUB2, { path: path.join(sub2Dir, 'session.v4.jsonl.zstd'), header: { id: SUB2, version: 4, createdAt: 11, cwd: f.work, origin: 'subagent', parentSession: SUB1 } }],
+    [LIVE_SUB, { path: path.join(liveSubDir, 'session.v4.jsonl.zstd'), header: { id: LIVE_SUB, version: 4, createdAt: 12, cwd: baseDir, origin: 'subagent', parentSession: OTHER } }],
+    [FORK_CHAT, { path: path.join(forkDir, 'session.v4.jsonl.zstd'), header: { id: FORK_CHAT, version: 4, createdAt: 13, cwd: baseDir, parentSession: DELETED_PARENT } }],
+    [OTHER, { path: path.join(liveParentDir, 'session.v4.jsonl.zstd'), header: { id: OTHER, version: 4, createdAt: 14, cwd: baseDir } }],
+  ])
+  for (const [, entry] of files) await fs.writeFile(entry.path, 'subagent-log')
+  await fs.writeFile(path.join(sub1Dir, '.DS_Store'), 'finder')
+  f.cache.clear()
+  f.cache.set(SUB1, { rows: {} })
+  f.cache.set(SUB2, { rows: {} })
+
+  const snapOf = async id => {
+    const entry = files.get(id)
+    if (!entry || !await exists(entry.path)) return undefined
+    return { header: entry.header, formatStatus: 'current', revision: 'r1', sizeBytes: 12, location: { kind: 'jsonl', path: entry.path } }
+  }
+  f.ctx.sessionPersistence.stat = snapOf
+  f.ctx.sessionPersistence.list = async () => (await Promise.all([...files.keys()].map(snapOf))).filter(Boolean)
+  f.ctx.sessionPersistence.open = async (id, access) => {
+    const entry = files.get(id)
+    assert.equal(access, 'write')
+    return { id, header: entry.header, access: 'write', close: async () => {} }
+  }
+
+  // Empty workspace list initially reports orphan-subagents blocker.
+  const blockedList = await f.request('empty-workspaces', { action: 'list' })
+  assert.equal(blockedList.workspaces[0].eligible, false)
+  assert.equal(blockedList.workspaces[0].code, 'WORKSPACE_SHARED')
+  assert.equal(blockedList.workspaces[0].detail.kind, 'orphan-subagents')
+  assert.equal(blockedList.workspaces[0].detail.orphanCount, 2)
+
+  // History preview selects ONLY SUB1 and SUB2 (never LIVE_SUB, FORK_CHAT, or OTHER).
+  const preview = await historyPreview(f)
+  assert.equal(preview.status, 200, JSON.stringify(preview))
+  assert.deepEqual(preview.rows, [])
+  assert.deepEqual(preview.orphans.map(o => o.id).sort(), [SUB1, SUB2].sort())
+  assert.ok(preview.token)
+
+  // Clean removes both orphan logs and their bare-UUID caches, preserves .DS_Store, keeps live/forked logs.
+  const cleaned = await historyClean(f, preview)
+  assert.equal(cleaned.status, 200, JSON.stringify(cleaned))
+  assert.equal(cleaned.cleaned, 2)
+  assert.equal(await exists(files.get(SUB1).path), false)
+  assert.equal(await exists(path.join(sub1Dir, '.DS_Store')), true)
+  assert.equal(await exists(files.get(SUB2).path), false)
+  assert.equal(f.cache.has(SUB1), false)
+  assert.equal(f.cache.has(SUB2), false)
+  assert.equal(await exists(files.get(LIVE_SUB).path), true)
+  assert.equal(await exists(files.get(FORK_CHAT).path), true)
+  assert.equal(await exists(files.get(OTHER).path), true)
+
+  // Empty workspace is now eligible and can be fully removed!
+  const unblockedList = await f.request('empty-workspaces', { action: 'list' })
+  assert.equal(unblockedList.workspaces[0].eligible, true)
+  const rmPreview = await f.request('empty-workspaces', { action: 'preview', workspaceId: 'ws-1', removeWorkspace: true })
+  assert.equal(rmPreview.status, 200, JSON.stringify(rmPreview))
+  const rmDone = await f.request('empty-workspaces', {
+    action: 'clean', workspaceId: 'ws-1', token: rmPreview.token, name: rmPreview.preview.name, removeWorkspace: true,
+  })
+  assert.equal(rmDone.ok, true)
+  assert.equal(rmDone.workspaceRemoved, true)
+  assert.equal(await exists(f.work), false)
+})
+
+test('history orphan cleanup skips if parent reappears or orphan log changes before clean', async t => {
+  const SUB1 = 'd856e13a-c0bb-400f-904f-a3d98d700a32'
+  const DELETED_PARENT = 'session-c12c944e-b96c-4e44-b11a-72edc6c05bd4'
+  const f = await fixture(t, { workspace: true, members: [], unarchived: true, missingLog: true })
+  const subDir = path.join(path.dirname(f.directory), SUB1)
+  await fs.mkdir(subDir, { recursive: true })
+  const subLog = path.join(subDir, 'session.v4.jsonl.zstd')
+  await fs.writeFile(subLog, 'orig')
+  f.cache.clear()
+  let parentArchived = false
+  const subHeader = { id: SUB1, version: 4, createdAt: 10, cwd: f.work, origin: 'subagent', parentSession: DELETED_PARENT }
+  const snap = { header: subHeader, formatStatus: 'current', revision: 'r1', sizeBytes: 4, location: { kind: 'jsonl', path: subLog } }
+  f.ctx.sessionPersistence.stat = async id => id === SUB1 ? snap : undefined
+  f.ctx.sessionPersistence.list = async () => [snap]
+  f.ctx.sessionPersistence.open = async (id, access) => ({ id, header: subHeader, access, close: async () => {} })
+
+  // Case 1: parent appears in archived set before clean -> skipped, log preserved.
+  const plan1 = await historyPreview(f)
+  assert.equal(plan1.orphans.length, 1)
+  f.archived.add(DELETED_PARENT)
+  parentArchived = true
+  const res1 = await historyClean(f, plan1)
+  assert.equal(res1.cleaned, 0)
+  assert.equal(res1.skipped, 1)
+  assert.equal(await exists(subLog), true)
+  if (parentArchived) f.archived.delete(DELETED_PARENT)
+
+  // Case 2: orphan log changes on disk before clean -> skipped, log preserved.
+  const plan2 = await historyPreview(f)
+  assert.equal(plan2.orphans.length, 1)
+  await fs.writeFile(subLog, 'modified-content')
+  const res2 = await historyClean(f, plan2)
+  assert.equal(res2.cleaned, 0)
+  assert.equal(res2.skipped, 1)
+  assert.equal(await exists(subLog), true)
+})
+
+test('0.4 ctx.sessionSearch reconciles deletions and standalone sync when sessionQuery is disabled', async t => {
+  const f = await fixture(t)
+  f.ctx.sessionQuery.config = { path: ':memory:', openAt: 'never' }
+  const calls = { drain: 0, within: [], streams: 0, query: 0 }
+  f.ctx.sessionQuery.searchSessions = async () => { calls.query++; return { items: [] } }
+  f.ctx.sessionPersistence.drainFlushed = () => { calls.drain++ }
+  f.ctx.sessionSearch = {
+    capabilities: () => ({ enabled: true, indexedFields: ['title', 'prompt', 'response'], maxLimit: 100 }),
+    async searchSession(query, options) {
+      calls.within.push(query.sessionId)
+      assert.equal(query.limit, 1)
+      assert.match(query.query, /^[0-9a-f]{32}$/)
+      assert.ok(options.signal)
+      throw Object.assign(new Error('not stored'), { code: 'SESSION_SEARCH_SESSION_NOT_FOUND' })
+    },
+    async *stream(query, options) {
+      calls.streams++
+      assert.equal(query.limit, 1)
+      assert.match(query.query, /^[0-9a-f]{32}$/)
+      assert.ok(options.signal)
+      yield { type: 'done', hasMore: false, complete: true }
+    },
+  }
+  f.ctx.get = key => (key === 'sessionSearch' ? f.ctx.sessionSearch : undefined)
+
+  // Standalone sync in history check works even though sessionQuery.openAt === 'never'.
+  const plan = await historyPreview(f)
+  assert.equal(plan.search, 'ready')
+  assert.ok(plan.token)
+  assert.equal(calls.streams, 0)
+  const synced = await historyClean(f, plan)
+  assert.equal(synced.ok, true)
+  assert.equal(synced.search, 'synced')
+  assert.equal(calls.streams, 1)
+  assert.equal(calls.drain, 1)
+  assert.equal(calls.query, 0)
+
+  // Permanent deletion drains flushed events and verifies forgotten ID via searchSession.
+  const outcome = await f.request()
+  assert.equal(outcome.ok, true)
+  assert.equal(outcome.search, 'synced')
+  assert.deepEqual(calls.within, [ID])
+  assert.equal(calls.drain, 2)
+  assert.equal(calls.query, 0)
+})
+
+test('0.4 ctx.sessionSearch reports disabled without opening and reports failed safely without retrying delete', async t => {
+  const f = await fixture(t)
+  f.ctx.sessionQuery.config = { path: ':memory:', openAt: 'never' }
+  let enabled = false
+  let calls = 0
+  f.ctx.sessionSearch = {
+    capabilities: () => ({ enabled, indexedFields: ['title'], maxLimit: 100 }),
+    async searchSession() {
+      calls++
+      // Returning normally for a deleted session means it is still indexed.
+      return { sessionId: ID, items: [], hasMore: false, complete: true }
+    },
+    async *stream() {
+      calls++
+      yield { type: 'done', hasMore: false, complete: false, progress: { state: 'failed' } }
+    },
+  }
+  f.ctx.get = key => (key === 'sessionSearch' ? f.ctx.sessionSearch : undefined)
+
+  const disabledPlan = await historyPreview(f)
+  assert.equal(disabledPlan.search, 'disabled')
+  assert.equal(disabledPlan.token, undefined)
+  assert.equal(calls, 0)
+
+  enabled = true
+  const failedPlan = await historyPreview(f)
+  assert.equal(failedPlan.search, 'ready')
+  const failedSync = await historyClean(f, failedPlan)
+  assert.equal(failedSync.search, 'failed')
+  assert.equal(calls, 1)
+
+  const del = await f.request()
+  assert.equal(del.ok, true)
+  assert.equal(del.search, 'failed')
+  assert.equal(await exists(f.log), false)
+  assert.equal(f.archived.size, 0)
+  assert.equal(calls, 2)
+})
+
+test('0.4 workspace/session-deleted is emitted on deletion and cancels pending restart requests on external deletion', async t => {
+  const options = { status: 'idle', workspace: true }
+  const f = await fixture(t, options)
+  const parallelCalls = []
+  let failNextNotice = false
+  f.ctx.parallel = async (name, payload) => {
+    parallelCalls.push([name, payload])
+    if (failNextNotice) throw new AggregateError([new Error('downstream failed')])
+  }
+
+  // Queue an idle session with workspace preview, then simulate external deletion via workspace/session-deleted.
+  const preview = await previewWork(f, true)
+  assert.equal(preview.ok, true)
+  const deferred = await f.request('delete', {
+    sessionIds: [ID], restartIds: [ID],
+    workspace: { token: preview.token, name: preview.preview.name },
+  })
+  assert.equal(deferred.ok, true)
+  assert.equal((await f.request('scan')).entries[0].pending, true)
+
+  const onDeleted = f.listeners.get('workspace/session-deleted')
+  assert.equal(typeof onDeleted, 'function')
+  await onDeleted({ sessionIds: [ID] })
+  assert.equal((await f.request('scan')).entries[0].pending, false)
+
+  // Now make the session cold and delete through the plugin: workspace/session-deleted is emitted.
+  options.status = undefined
+  failNextNotice = true
+  const outcome = await f.request()
+  assert.equal(outcome.ok, true)
+  assert.ok(outcome.results[0].warnings.some(w => w.includes('deletion notice')))
+  assert.deepEqual(parallelCalls, [['workspace/session-deleted', { sessionIds: [ID] }]])
 })

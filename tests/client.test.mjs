@@ -182,10 +182,10 @@ test('page excludes live entries, caps selection and copies raw file paths', asy
   const cleanup = h.effects[0]()
   await new Promise(resolve => setImmediate(resolve))
   let tree = h.render(h.api.PurgePage)
-  assert.equal(nodes(tree).find(n => n.type === 'input').props.disabled, true)
+  assert.equal(nodes(tree).find(n => n.type === 'input' && n.props.type === 'checkbox').props.disabled, true)
   nodes(tree).find(n => n.type === 'button' && n.children.includes('全选')).props.onClick()
   tree = h.render(h.api.PurgePage)
-  assert.equal(nodes(tree).filter(n => n.type === 'input' && n.props.checked).length, 500)
+  assert.equal(nodes(tree).filter(n => n.type === 'input' && n.props.type === 'checkbox' && n.props.checked).length, 500)
   nodes(tree).filter(n => n.props.className === 'dsh-pa-chevron')[1].props.onClick()
   tree = h.render(h.api.PurgePage)
   const copy = nodes(tree).find(n => n.type === h.api.CopyButton && n.props.value === entries[1].files[0].path)
@@ -275,7 +275,7 @@ test('pending rows offer undo without sending a deletion request', async () => {
   h.effects[0]()
   await new Promise(resolve => setImmediate(resolve))
   const page = nodes(h.render(h.api.PurgePage))
-  assert.equal(page.find(node => node.type === 'input').props.disabled, true)
+  assert.equal(page.find(node => node.type === 'input' && node.props.type === 'checkbox').props.disabled, true)
   await page.find(node => node.children.includes('撤销')).props.onClick()
   assert.deepEqual(calls[1], ['/dsh-purge-archived/cancel', { sessionId: 'x' }])
 })
@@ -439,4 +439,285 @@ test('an uncertain or changed result cannot be resubmitted from the stale dialog
     assert.equal(d.buttons().length, 1)
     assert.match(d.h.api.store.pending.blocked, /核对刷新后的列表/)
   }
+})
+
+test('closing dialog while preparing aborts the in-flight scan request', async () => {
+  let aborted = false
+  const h = harness((_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => { aborted = true; reject(new Error('aborted')) }, { once: true })
+  }))
+  const preparing = h.api.prepareMenu('x', 'title')
+  assert.equal(h.api.store.pending.preparing, true)
+  h.api.setPending(null)
+  await preparing
+  assert.equal(aborted, true)
+  assert.equal(h.api.store.pending, null)
+})
+
+test('search unavailable does not keep routine deletion dialog open, and single idle chat omits 0-now text', async () => {
+  const d = workDialog([], { ok: true, search: 'unavailable', results: [{ ok: true, sessionId: 'x', reason: 'archived' }] })
+  await d.confirm()
+  assert.equal(d.h.api.store.pending, null)
+
+  const h = harness()
+  h.api.setPending({ ids: ['x'], rows: [archivedRow('x', { resident: true })] })
+  const tree = nodes(h.render(h.api.PurgeDialog))
+  const notice = tree.find(n => n.props.className === 'dsh-pa-notice')?.children?.[0] ?? ''
+  assert.match(notice, /下次启动 DSH 时删除 1 个/)
+  assert.doesNotMatch(notice, /立即删除 0 个/)
+})
+
+test('CLEANUP_INCOMPLETE with workspaceRemoved informs user that workspace was deleted', () => {
+  const { api } = harness()
+  const text = api.describeFailure({ code: 'CLEANUP_INCOMPLETE', workspaceRemoved: true, warnings: ['cache'] })
+  assert.match(text, /移除工作区登记/)
+  assert.match(text, /cache/)
+})
+
+test('index-only history sync completion omits zero-cleaned counts', async () => {
+  const h = harness(async (_url, options) => {
+    const body = JSON.parse(options.body)
+    if (body.action === 'preview') return response({ ok: true, skipped: 0, search: 'ready', token: 'idx-only', rows: [] })
+    return response({ ok: true, cleaned: 0, skipped: 0, failed: 0, search: 'synced' })
+  })
+  h.api.setPending({ ids: [], history: true, plan: { token: 'idx-only', rows: [], skipped: 0, search: 'ready' } })
+  const tree = nodes(h.render(h.api.PurgeDialog))
+  await tree.filter(n => n.type === 'button').at(-1).props.onClick()
+  assert.equal(h.api.store.pending.blocked, 'DSH 已同步搜索索引。')
+})
+
+test('page displays workspace tags, filters by query/status, sorts by size, and reacts to workspace archive updates', async () => {
+  let scanCount = 0
+  const entries = [
+    archivedRow('s1', { title: 'Alpha chat', workspaceTitles: ['Workspace A'], sizeBytes: 100, updatedAt: 200 }),
+    archivedRow('s2', { title: 'Beta chat', workspaceTitles: ['Workspace B'], sizeBytes: 5000, updatedAt: 100, resident: true }),
+  ]
+  const h = harness(async () => { scanCount++; return response(pageData(entries)) })
+  let archivedIds = ['s1', 's2']
+  const useWorkspaces = selector => selector({ archivedSessionIds: archivedIds })
+  h.render(h.api.PurgePage, { useWorkspaces })
+  h.effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  let tree = nodes(h.render(h.api.PurgePage, { useWorkspaces }))
+  assert.ok(tree.some(n => n.props.className === 'dsh-pa-ws-tag' && n.children.includes('Workspace A')))
+  // Sort by size puts s2 (5000 B) before s1 (100 B).
+  const selects = tree.filter(n => n.type === 'select')
+  selects[1].props.onChange({ target: { value: 'size' } })
+  tree = nodes(h.render(h.api.PurgePage, { useWorkspaces }))
+  const idsBySize = tree.filter(n => n.props.className === 'dsh-pa-row-id').map(n => n.children[0])
+  assert.deepEqual(idsBySize, ['s2', 's1'])
+  // Filter by status = resident shows only s2.
+  selects[0].props.onChange({ target: { value: 'resident' } })
+  tree = nodes(h.render(h.api.PurgePage, { useWorkspaces }))
+  assert.deepEqual(tree.filter(n => n.props.className === 'dsh-pa-row-id').map(n => n.children[0]), ['s2'])
+  // Search for unmatched query shows empty filter state with reset button.
+  tree.find(n => n.type === 'input' && n.props.type === 'search').props.onChange({ target: { value: 'nomatch' } })
+  tree = nodes(h.render(h.api.PurgePage, { useWorkspaces }))
+  assert.ok(tree.some(n => n.children.includes('重置筛选')))
+  // External archive set change triggers reload effect.
+  archivedIds = ['s1']
+  h.effects.length = 0
+  const tokenBefore = h.state[5]
+  h.render(h.api.PurgePage, { useWorkspaces })
+  h.effects[2]()
+  assert.equal(h.state[5], tokenBefore + 1)
+  assert.equal(scanCount, 1)
+  h.effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(scanCount, 2)
+})
+
+test('returning Back from workspace preview restores focus to cancel button', async () => {
+  const d = workDialog([])
+  let cancelFocused = 0
+  d.change(true)
+  await d.confirm()
+  const previewTree = d.render()
+  const cancelBtn = previewTree.find(n => n.type === 'button' && n.children.includes('上一步'))
+  cancelBtn.props.ref.current = { focus: () => { cancelFocused++ } }
+  d.h.effects.at(-1)()
+  cancelBtn.props.onClick()
+  d.h.effects.length = 0
+  d.render()
+  d.h.effects.at(-1)()
+  assert.equal(cancelFocused, 1)
+})
+
+test('session context menu includes separator and trash icon for archived rows', () => {
+  const h = harness()
+  const menu = h.slots.get('sidebar.workspaces.session.menu.item').component
+  const props = { useWorkspaces: selector => selector({ archivedSessionIds: ['x'] }), useMenuOpenState: () => [true, () => {}] }
+  const tree = nodes(h.render(menu, { ...props, sessionId: 'x' }))
+  assert.ok(tree.some(n => n.props.role === 'separator'))
+  assert.ok(tree.some(n => n.props.role === 'menuitem' && nodes(n).some(c => c.type === 'svg')))
+})
+
+test('empty workspaces flow lists, previews, requires typed folder name, and removes workspace', async () => {
+  const calls = []
+  const h = harness(async (url, options) => {
+    const body = JSON.parse(options.body)
+    calls.push({ url, body })
+    if (url === '/dsh-purge-archived/scan') return response(pageData([]))
+    if (url === '/dsh-purge-archived/empty-workspaces') {
+      if (body.action === 'list') {
+        return response({
+          ok: true,
+          workspaces: [
+            { id: 'ws-bad', title: 'Residue WS', path: '/tmp/bad', name: 'bad', eligible: false, canRemove: false, code: 'WORKSPACE_RESIDUE' },
+            { id: 'ws-1', title: 'Old Project', path: '/tmp/old-project', name: 'old-project', eligible: true, canRemove: true },
+          ],
+        })
+      }
+      if (body.action === 'preview') {
+        return response({
+          ok: true,
+          token: 'ew-tok',
+          preview: {
+            id: 'ws-1', title: 'Old Project', path: '/tmp/old-project', name: 'old-project',
+            files: 3, directories: 1, bytes: 120, git: false,
+            ...(body.removeWorkspace ? { removeWorkspace: true } : {}),
+          },
+        })
+      }
+      if (body.action === 'clean') {
+        return response({ ok: true, workspaceRemoved: body.removeWorkspace === true })
+      }
+    }
+    throw new Error(`unexpected ${url}`)
+  })
+  h.render(h.api.PurgePage)
+  h.effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  const pageTree = nodes(h.render(h.api.PurgePage))
+  const openBtn = pageTree.find(n => n.type === 'button' && n.children.includes('清理空工作区'))
+  assert.ok(openBtn)
+  assert.equal(openBtn.props.disabled, false)
+  await openBtn.props.onClick()
+  assert.equal(h.api.store.pending.emptyWorkspaces, true)
+  assert.equal(h.api.store.pending.workspaces.length, 2)
+
+  h.effects.length = 0
+  h.render(h.api.PurgeDialog)
+  h.effects[0]()
+  let dialogTree = nodes(h.render(h.api.PurgeDialog))
+  assert.ok(dialogTree.some(n => n.children.some(c => typeof c === 'string' && c.includes('检查已删除对话残留'))))
+  const removeBox = dialogTree.find(n => n.type === 'input' && n.props.type === 'checkbox')
+  assert.ok(removeBox)
+  removeBox.props.onChange({ target: { checked: true } })
+  dialogTree = nodes(h.render(h.api.PurgeDialog))
+  const reviewBtn = dialogTree.filter(n => n.type === 'button').at(-1)
+  assert.ok(reviewBtn.children.includes('核对文件范围'))
+  await reviewBtn.props.onClick()
+
+  dialogTree = nodes(h.render(h.api.PurgeDialog))
+  const nameInput = dialogTree.find(n => n.type === 'input' && n.props.className === 'dsh-pa-name')
+  assert.ok(nameInput)
+  assert.equal(dialogTree.filter(n => n.type === 'button').at(-1).props.disabled, true)
+  nameInput.props.onChange({ target: { value: 'old-project' } })
+  dialogTree = nodes(h.render(h.api.PurgeDialog))
+  const confirmBtn = dialogTree.filter(n => n.type === 'button').at(-1)
+  assert.equal(confirmBtn.props.disabled, false)
+  assert.ok(confirmBtn.children.includes('删除工作区'))
+  await confirmBtn.props.onClick()
+
+  const cleanCall = calls.find(c => c.body.action === 'clean')
+  assert.deepEqual(cleanCall.body, {
+    action: 'clean', workspaceId: 'ws-1', token: 'ew-tok', name: 'old-project', removeWorkspace: true,
+  })
+  assert.equal(h.api.store.pending.blocked, '已删除工作区目录及其全部文件，并移除工作区登记。')
+})
+
+test('empty workspaces shows empty notice when none are found', async () => {
+  const h = harness(async (url, options) => {
+    const body = JSON.parse(options.body)
+    if (url === '/dsh-purge-archived/scan') return response(pageData([]))
+    if (url === '/dsh-purge-archived/empty-workspaces' && body.action === 'list') {
+      return response({ ok: true, workspaces: [] })
+    }
+    throw new Error(`unexpected ${url}`)
+  })
+  h.render(h.api.PurgePage)
+  h.effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  const pageTree = nodes(h.render(h.api.PurgePage))
+  await pageTree.find(n => n.type === 'button' && n.children.includes('清理空工作区')).props.onClick()
+  assert.equal(h.api.store.pending.blocked, '未发现无对话的空工作区。')
+})
+
+test('WORKSPACE_SHARED detail messages distinguish workspaces, orphan subagents, own subagents, and sessions', () => {
+  const { api } = harness()
+  assert.match(
+    api.describeFailure({ code: 'WORKSPACE_SHARED', detail: { kind: 'workspaces', count: 1, workspaces: [{ id: 'w2', title: 'Alpha' }] } }),
+    /Alpha.*目录重叠/,
+  )
+  assert.match(
+    api.describeFailure({ code: 'WORKSPACE_SHARED', detail: { kind: 'orphan-subagents', orphanCount: 2 } }),
+    /2 条.*孤立子代理.*检查已删除对话残留/,
+  )
+  assert.match(
+    api.describeFailure({ code: 'WORKSPACE_SHARED', detail: { kind: 'own-subagents', ownSubagentCount: 3 } }),
+    /3 条子代理.*清理空工作区/,
+  )
+  assert.match(
+    api.describeFailure({ code: 'WORKSPACE_SHARED', detail: { kind: 'subagents', orphanCount: 2, ownSubagentCount: 1 } }),
+    /2 条.*1 条/,
+  )
+  assert.match(
+    api.describeFailure({ code: 'WORKSPACE_SHARED', detail: { kind: 'sessions', otherCount: 2, orphanCount: 1 } }, undefined, true),
+    /2 条.*1 条/,
+  )
+})
+
+test('orphan-subagents workspace preview failure offers one-click jump to history cleanup and displays orphan logs cleanly', async () => {
+  const calls = []
+  const h = harness(async (url, options) => {
+    const body = JSON.parse(options.body)
+    calls.push([url, body])
+    if (url.endsWith('/workspace-preview')) {
+      return response({
+        ok: false, code: 'WORKSPACE_SHARED',
+        detail: { kind: 'orphan-subagents', orphanCount: 2, orphanIds: ['sub-1', 'sub-2'] },
+      }, 409)
+    }
+    if (url.endsWith('/history') && body.action === 'preview') {
+      return response({
+        ok: true, token: 'orph-tok', search: 'disabled', skipped: 0, more: false,
+        rows: [],
+        orphans: [
+          { id: 'd856e13a-c0bb-400f-904f-a3d98d700a32', origin: 'subagent', parentSession: 'session-parent', sizeBytes: 2048 },
+          { id: 'ff39664b-18f1-483d-849e-b268d45c4989', origin: 'subagent', parentSession: 'session-parent', sizeBytes: 1024 },
+        ],
+      })
+    }
+    if (url.endsWith('/history') && body.action === 'clean') {
+      return response({ ok: true, cleaned: 2, skipped: 0, failed: 0, search: 'disabled' })
+    }
+    throw new Error(`unexpected ${url}`)
+  })
+  h.api.store.deletionAvailable = true
+  h.api.setPending({ ids: ['x'], rows: [workRow] })
+  let tree = nodes(h.render(h.api.PurgeDialog))
+  tree.find(n => n.type === 'input').props.onChange({ target: { checked: true } })
+  tree = nodes(h.render(h.api.PurgeDialog))
+  await tree.filter(n => n.type === 'button').at(-1).props.onClick()
+
+  tree = nodes(h.render(h.api.PurgeDialog))
+  const errNode = tree.find(n => n.props.className === 'dsh-pa-error')
+  assert.match(errNode.children[0], /2 条.*孤立子代理/)
+  const jumpBtn = tree.find(n => n.type === 'button' && n.props.className === 'dsh-pa-inline-btn')
+  assert.ok(jumpBtn && jumpBtn.children.includes('检查已删除对话残留'))
+  jumpBtn.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(h.api.store.pending.history, true)
+
+  h.state.length = 0
+  tree = nodes(h.render(h.api.PurgeDialog))
+  const desc = tree.find(n => n.props.id === 'dsh-pa-dialog-description')
+  assert.match(desc.children[0], /发现 2 条父对话已删除的孤立子代理/)
+  assert.doesNotMatch(desc.children[0], /确认缺失的对话 0 条/)
+  assert.ok(tree.some(n => n.children.some(c => typeof c === 'string' && c.includes('d856e13a-c0bb-400f-904f-a3d98d700a32'))))
+  const cleanBtn = tree.filter(n => n.type === 'button').at(-1)
+  assert.ok(cleanBtn.children.includes('清理已核对的残留'))
+  await cleanBtn.props.onClick()
+  assert.match(h.api.store.pending.blocked, /已清理 2 条/)
 })
