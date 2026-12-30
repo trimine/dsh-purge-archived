@@ -18,7 +18,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { assertPlainPath } from './path-safety.js'
 import { fingerprint, openPending } from './pending.js'
-import { emptyWorkspace, listEmptyWorkspaces, planEmptyWorkspace, planWorkspace } from './workspace.js'
+import { detachTargets, emptyWorkspace, listEmptyWorkspaces, planEmptyWorkspace, planWorkspace } from './workspace.js'
 import { historyCleanup } from './history.js'
 
 export const inject = [
@@ -241,14 +241,28 @@ export async function apply(ctx) {
       (backend.capabilities === undefined || backend.capabilities().delete === true)
   }
 
-  /** On-disk facts for one Session, taken from the backend's own location. */
-  async function inspect(sessionId, prefetched) {
+  /** Only scans and explicit restart requests may accept a not-yet-written Session. */
+  async function inspect(sessionId, prefetched, allowUnmaterialized = false) {
     const snapshot = prefetched !== undefined ? prefetched : await ctx.sessionPersistence.stat(sessionId)
     if (snapshot === undefined) {
       // JSONL can omit an unreadable header from stat(). This is not a missing log.
       if (typeof ctx.sessionPersistence.hasStoredJsonl !== 'function') throw new Error('UNSUPPORTED_SAFE_DELETE')
       if (await ctx.sessionPersistence.hasStoredJsonl(sessionId) !== false) throw new Error('UNREADABLE_LOG')
       return { logFound: false, sizeBytes: 0, updatedAt: 0, directory: undefined, files: [] }
+    }
+    // JSONL exposes a header before the first append/flush. Do not flush on
+    // scan, invent a path, or mistake an unreadable physical log for this case.
+    if (allowUnmaterialized && snapshot.location === undefined && snapshot.formatStatus === undefined &&
+        snapshot.sizeBytes === undefined && snapshot.header?.id === sessionId && Number.isSafeInteger(snapshot.header.createdAt)) {
+      const session = ctx.sessions.get(sessionId)
+      if (session?.id === sessionId && session.header?.id === sessionId && session.header.createdAt === snapshot.header.createdAt) {
+        if (await ctx.sessionPersistence.hasStoredJsonl(sessionId) === false) {
+          return { unmaterialized: true, session, header: snapshot.header, sizeBytes: 0, updatedAt: 0, files: [] }
+        }
+        // The writer can publish the file between list()/stat() and the probe.
+        const fresh = await ctx.sessionPersistence.stat(sessionId)
+        if (fresh?.location && fresh.header?.createdAt === snapshot.header.createdAt) return inspect(sessionId, fresh)
+      }
     }
     const directory = ownedDirectory(sessionId, snapshot)
     const plan = await generationPlan(directory, snapshot, interrupted.get(sessionId))
@@ -396,19 +410,20 @@ export async function apply(ctx) {
         const state = await activity(sessionId)
         Object.assign(entry, state)
         if (state.unknown) throw new Error('ACTIVITY_UNAVAILABLE')
-        const facts = await inspect(sessionId, listed?.get(sessionId))
+        const facts = await inspect(sessionId, listed?.get(sessionId), state.resident && !state.live && canDelete(table))
         entry.logFound = facts.logFound
         entry.cacheFound = table && table.get(sessionId) !== undefined
         entry.directories = facts.directory ? [facts.directory] : []
         entry.files = facts.files
         entry.sizeBytes = facts.sizeBytes
         entry.updatedAt = facts.updatedAt
-        if (facts.logFound) {
+        if (facts.logFound || facts.unmaterialized) {
+          if (facts.unmaterialized) entry.unmaterialized = true
           const { version, createdAt, cwd } = facts.header
           entry.header = { formatVersion: version, createdAt, cwd, formatStatus: facts.formatStatus }
           entry.formatStatus = facts.formatStatus
           entry.title = projectedTitle(sessionId, facts.header)
-          if (entry.title === undefined) missingTitles.push(entry)
+          if (entry.title === undefined && facts.logFound) missingTitles.push(entry)
         } else if (state.resident) {
           throw new Error('SESSION_LOCATION_UNAVAILABLE')
         }
@@ -473,21 +488,23 @@ export async function apply(ctx) {
     if (state.unknown) return fail('ACTIVITY_UNAVAILABLE')
     if (!defer && state.resident) return fail('SESSION_RESIDENT')
 
-    const facts = await inspect(sessionId)
+    const facts = await inspect(sessionId, undefined, defer && state.resident && !expected)
     if (onlyMissing && facts.logFound) return fail('SESSION_CHANGED')
     if (expected && facts.identity !== expected) return fail('SESSION_CHANGED')
     if (workspaceDigest && (!expected || !facts.logFound)) return fail('WORKSPACE_CHANGED')
     if (!archived(sessionId)) return fail('NOT_ARCHIVED')
-    if (state.resident && !facts.logFound) return fail('SESSION_RESIDENT')
+    if (state.resident && facts.logFound === false) return fail('SESSION_RESIDENT')
+    try { detachTargets(ctx, sessionId) } catch (error) { return fail(error.workspaceCode ?? 'WORKSPACE_UNVERIFIED') }
     if (defer) {
-      if (!state.resident || !facts.logFound) return fail('SESSION_CHANGED')
+      if (!state.resident) return fail('SESSION_CHANGED')
       if (!pending) return fail('DEFER_UNAVAILABLE')
       // Flush only the selected idle Session, so the physical identity we save
       // includes any final buffered events. A later change invalidates consent.
       const session = ctx.sessions.get(sessionId)
-      if (session) await ctx.sessions.flush(session)
+      if (facts.unmaterialized && session !== facts.session) return fail('SESSION_CHANGED')
+      if (session && await ctx.sessions.flush(session) === false) return fail('SESSION_CHANGED')
       const confirmed = await inspect(sessionId)
-      if (!confirmed.logFound || confirmed.directory !== facts.directory ||
+      if (!confirmed.logFound || (!facts.unmaterialized && confirmed.directory !== facts.directory) ||
           confirmed.header.createdAt !== facts.header.createdAt ||
           (expected && confirmed.identity !== expected)) return fail('SESSION_CHANGED')
       if (workspaceDigest) {
@@ -498,7 +515,7 @@ export async function apply(ctx) {
       }
       const check = await activity(sessionId)
       if (check.live || check.unknown) return fail('SESSION_ACTIVE')
-      if (!check.resident) return fail('SESSION_CHANGED')
+      if (!check.resident || (facts.unmaterialized && ctx.sessions.get(sessionId) !== session)) return fail('SESSION_CHANGED')
       if (!archived(sessionId)) return fail('NOT_ARCHIVED')
       await pending.add(sessionId, confirmed.identity, workspaceDigest, removeWorkspace)
       if (!archived(sessionId)) {
@@ -641,12 +658,10 @@ export async function apply(ctx) {
       warnings.push(`projection cache: ${String(error)}`)
     }
 
-    for (const workspace of ctx.workspaceRegistry.list()) {
-      try {
-        await workspace.detachSession(sessionId)
-      } catch (error) {
-        warnings.push(`workspace ${workspace.id}: ${error instanceof Error ? error.message : String(error)}`)
-      }
+    try {
+      for (const workspace of detachTargets(ctx, sessionId)) await workspace.detachSession(sessionId)
+    } catch (error) {
+      warnings.push(`workspace: ${error instanceof Error ? error.message : String(error)}`)
     }
 
     if (warnings.length) {

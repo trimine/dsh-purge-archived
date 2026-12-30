@@ -109,12 +109,15 @@ function directories(registry, workspace) {
   return paths
 }
 
-function workspaceTarget(registry, sessionId) {
+function workspaceTarget(ctx, sessionId) {
+  const registry = ctx.workspaceRegistry
   const list = registry.list()
   const matches = list.filter(ws => ws.sessionIds.includes(sessionId))
   const ws = matches[0]
   if (matches.length !== 1 || !ws.id) refuse('WORKSPACE_UNVERIFIED')
   if (ws.sessionIds.length !== 1) refuse('WORKSPACE_SHARED', { kind: 'members', count: ws.sessionIds.length })
+  const accounted = durableSessionIds(ctx, ws)
+  if (accounted.length !== 1 || accounted[0] !== sessionId) refuse('WORKSPACE_RESIDUE')
   const paths = directories(registry, ws)
   if (paths.length !== 1) refuse('WORKSPACE_MULTIPLE_DIRECTORIES')
   const [root] = paths
@@ -131,17 +134,26 @@ function workspaceTarget(registry, sessionId) {
 }
 
 function durableSessionIds(ctx, ws) {
-  let table
-  try {
-    table = ctx.storageDomain?.get('workspace')?.table('workspaces')
-  } catch {
-    table = undefined
-  }
+  const table = ctx.storageDomain?.get('workspace')?.table('workspaces')
   if (!table) return ws.sessionIds
   const record = table.get(ws.id)
-  if (record === undefined) return ws.sessionIds
-  if (!Array.isArray(record.sessionIds)) refuse('WORKSPACE_UNVERIFIED')
+  if (!Array.isArray(record?.sessionIds)) refuse('WORKSPACE_UNVERIFIED')
   return record.sessionIds
+}
+
+// A 0.4 Workspace mutation also prunes every member whose header is not
+// indexed. Never mutate an unrelated workspace or prune an unreviewed sibling.
+export function detachTargets(ctx, sessionId) {
+  const registry = ctx.workspaceRegistry
+  const candidates = registry.environments && typeof registry.resolveBySession === 'function'
+    ? [registry.resolveBySession(sessionId)].filter(Boolean) : registry.list()
+  return candidates.filter(ws => {
+    const accounted = durableSessionIds(ctx, ws)
+    if (!accounted.includes(sessionId)) return false
+    const visible = new Set(ws.sessionIds)
+    if (accounted.some(id => id !== sessionId && !visible.has(id))) refuse('WORKSPACE_RESIDUE')
+    return true
+  })
 }
 
 function emptyWorkspaceTarget(ctx, workspaceId) {
@@ -201,7 +213,34 @@ function isDescendantOf(header, targetId, allSnapshots) {
   return false
 }
 
-async function checkUsers(ctx, root, sessionId, prefetched) {
+// A Session can move its local cwd or keep following an environment after
+// detachment. Keep only these two values, never a lease or conversation body.
+async function sessionLocation(ctx, { header, revision }, locations) {
+  const id = header.id
+  const backend = ctx.sessionPersistence.identity ?? ctx.sessionPersistence
+  const cached = locations.get(id)
+  if (revision !== undefined && cached?.revision === revision && cached.backend === backend &&
+      cached.createdAt === header.createdAt && !ctx.sessions.get(id)) return cached
+  const lease = await ctx.sessionQuery.observeSession(id, { projectionMode: 'none' })
+  try {
+    if (lease.header.id !== id || lease.header.createdAt !== header.createdAt) refuse('WORKSPACE_UNVERIFIED')
+    if (lease.source === 'prepared' && lease.revision !== revision) refuse('WORKSPACE_CHANGED')
+    const directory = lease.data?.getState?.('workingDirectory')
+    const environment = lease.data?.getState?.('environment')
+    for (const state of [directory, environment]) {
+      if (state && (state.meta.error || !state.meta.registered)) refuse('WORKSPACE_UNVERIFIED')
+    }
+    const result = { cwd: directory?.value, environmentId: environment?.value?.id }
+    if (lease.source === 'prepared' && revision !== undefined) {
+      locations.set(id, { ...result, revision, backend, createdAt: header.createdAt })
+    }
+    return result
+  } finally {
+    lease[Symbol.dispose]()
+  }
+}
+
+async function checkUsers(ctx, root, sessionId, environmentId, locations, prefetched) {
   const snapshots = prefetched ?? await ctx.sessionPersistence.list()
   const liveSessions = typeof ctx.sessions?.list === 'function' ? ctx.sessions.list() : []
   const allSnapshots = new Map()
@@ -215,32 +254,33 @@ async function checkUsers(ctx, root, sessionId, prefetched) {
   const orphanSubagents = []
   const ownSubagents = []
   const otherSessions = []
-  for (const { header, location } of snapshots) {
+  const inside = dir => typeof dir === 'string' && path.isAbsolute(dir) && contains(root, dir)
+  const canObserve = environmentId !== undefined && typeof ctx.sessionQuery.observeSession === 'function'
+  for (const snapshot of snapshots) {
+    const { header, location } = snapshot
     if (location?.path && contains(root, location.path)) refuse('WORKSPACE_PROTECTED')
-    if (header.id !== sessionId && header.cwd && path.isAbsolute(header.cwd) && contains(root, header.cwd)) {
-      if (!liveIds.has(header.id) && isOrphanDerived(header, allSnapshots, liveIds)) {
-        orphanSubagents.push({ id: header.id, origin: header.origin, parentSession: header.parentSession })
-      } else if (!liveIds.has(header.id) && isDescendantOf(header, sessionId, allSnapshots)) {
-        ownSubagents.push({ id: header.id, origin: header.origin, parentSession: header.parentSession })
-      } else {
-        otherSessions.push({ id: header.id, origin: header.origin || null })
-      }
+    if (header.id === sessionId || liveIds.has(header.id)) continue
+    if (!inside(header.cwd)) {
+      if (!canObserve) continue
+      const current = await sessionLocation(ctx, snapshot, locations)
+      if (!inside(current.cwd) && current.environmentId !== environmentId) continue
+    }
+    if (isOrphanDerived(header, allSnapshots, liveIds)) {
+      orphanSubagents.push({ id: header.id, origin: header.origin, parentSession: header.parentSession })
+    } else if (isDescendantOf(header, sessionId, allSnapshots)) {
+      ownSubagents.push({ id: header.id, origin: header.origin, parentSession: header.parentSession })
+    } else {
+      otherSessions.push({ id: header.id, origin: header.origin || null })
     }
   }
   const workingDirectory = typeof ctx.get === 'function' ? ctx.get('workingDirectory') : ctx.workingDirectory
   const liveBlockers = []
   for (const session of liveSessions) {
     if (!session || session.id === sessionId) continue
-    const dirs = [session.header?.cwd]
-    if (typeof workingDirectory?.get === 'function') {
-      try { dirs.push(workingDirectory.get(session)) } catch {}
-    }
-    for (const dir of dirs) {
-      if (typeof dir === 'string' && path.isAbsolute(dir) && contains(root, dir)) {
-        liveBlockers.push(session.id)
-        break
-      }
-    }
+    const followed = environmentId && session.readonlyView?.().getState?.('environment')
+    if (followed && (followed.meta.error || !followed.meta.registered)) refuse('WORKSPACE_UNVERIFIED')
+    if (inside(session.header?.cwd) || inside(allSnapshots.get(session.id)?.header?.cwd) ||
+        inside(workingDirectory?.get?.(session)) || (followed && followed.value?.id === environmentId)) liveBlockers.push(session.id)
   }
   if (orphanSubagents.length || ownSubagents.length || otherSessions.length || liveBlockers.length) {
     const otherCount = otherSessions.length + liveBlockers.length
@@ -315,7 +355,7 @@ async function inspectNode(file, device) {
 
 export async function planWorkspace(ctx, sessionId, facts, removeWorkspace = false) {
   const registry = ctx.workspaceRegistry
-  const { id, environmentId, root } = workspaceTarget(registry, sessionId)
+  const { id, environmentId, root } = workspaceTarget(ctx, sessionId)
   const cwd = facts.header?.cwd
   if (!root || !cwd || !path.isAbsolute(cwd) || !facts.directory) {
     refuse('WORKSPACE_UNVERIFIED')
@@ -325,7 +365,7 @@ export async function planWorkspace(ctx, sessionId, facts, removeWorkspace = fal
     refuse('WORKSPACE_UNVERIFIED')
   }
   const guard = () => {
-    const current = workspaceTarget(registry, sessionId)
+    const current = workspaceTarget(ctx, sessionId)
     if (current.id !== id || current.root !== root || current.environmentId !== environmentId ||
         (removeWorkspace && registry.get(id)?.id !== id)) refuse('WORKSPACE_CHANGED')
   }
@@ -342,7 +382,8 @@ export async function planWorkspace(ctx, sessionId, facts, removeWorkspace = fal
     }
   }
   // Detached sessions and subagents can still share this tree without a visible row.
-  const checkWorkspaceUsers = (prefetched) => checkUsers(ctx, root, sessionId, prefetched)
+  const locations = new Map()
+  const checkWorkspaceUsers = () => checkUsers(ctx, root, sessionId, environmentId, locations)
   await checkWorkspaceUsers()
   const hash = createHash('sha256')
   // Keep 1.3's 0.3 empty-only fingerprint. Never reinterpret one as consent
@@ -358,6 +399,7 @@ export async function planWorkspace(ctx, sessionId, facts, removeWorkspace = fal
 export async function listEmptyWorkspaces(ctx) {
   const registry = ctx.workspaceRegistry
   const snapshots = await ctx.sessionPersistence.list()
+  const locations = new Map()
   const canRemove = typeof registry.delete === 'function' && typeof registry.get === 'function'
   const items = []
   for (const ws of registry.list()) {
@@ -381,7 +423,7 @@ export async function listEmptyWorkspaces(ctx) {
       await assertPlainPath(root)
       const base = await inspectNode(root)
       if (!base.isDirectory() || await fs.realpath(root) !== root) refuse('WORKSPACE_UNVERIFIED')
-      await checkUsers(ctx, root, null, snapshots)
+      await checkUsers(ctx, root, null, target.environmentId, locations, snapshots)
       items.push({ id: ws.id, title: ws.title || name || ws.id, path: root, name, eligible: true, canRemove })
     } catch (error) {
       items.push({
@@ -414,7 +456,8 @@ export async function planEmptyWorkspace(ctx, workspaceId, removeWorkspace = fal
   await assertPlainPath(root)
   const base = await inspectNode(root)
   if (!base.isDirectory() || await fs.realpath(root) !== root) refuse('WORKSPACE_UNVERIFIED')
-  const checkWorkspaceUsers = (prefetched) => checkUsers(ctx, root, null, prefetched)
+  const locations = new Map()
+  const checkWorkspaceUsers = () => checkUsers(ctx, root, null, environmentId, locations)
   await checkWorkspaceUsers()
   const hash = createHash('sha256')
   hash.update(JSON.stringify(['empty-workspace', id, root]))

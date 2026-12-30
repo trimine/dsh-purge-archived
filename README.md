@@ -6,6 +6,8 @@
 
 **清理已归档对话**用于删除 DeepSeek Harness 本地归档。未加载的对话可立即删除。显示「空闲 · 已加载」时，勾选对话，点击「删除所选」，再确认「下次启动时删除」。重启前可在面板点击「撤销」。
 
+「空闲 · 未写入磁盘」表示 DSH 尚未保存这条对话的日志，并非日志丢失。扫描不会主动写盘。确认「下次启动时删除」后，插件会先让 DSH 保存并核验日志，再登记请求。此状态不能同时清理工作区文件。
+
 | 你想做什么 | 选择哪个入口 | 工作区文件 |
 | --- | --- | --- |
 | 永久删除已归档对话 | 「删除所选」或「永久删除…」 | 默认保留 |
@@ -96,7 +98,11 @@ dsh plugin --profile desktop add dsh-purge-archived
 
 ### 兼容性与隐私
 
-1.5.2 声明支持 `^0.3.0-rc.3 || ^0.4.0-alpha.1`（覆盖 `0.3.0-rc.3`–`0.3.x` 与 `0.4.0-alpha.1`–`0.4.x`，含 `0.4.0-rc.1`），已在 `0.3.0-rc.5`、`0.4.0-alpha.1` 与 `0.4.0-rc.1` 的 DSH 服务上做隔离集成测试，并在残留清理中对早期 0.3 版本缺失的可选字段做兼容降级。在 `0.4.0-alpha.2` 及以上版本优先通过 `ctx.sessionSearch` 同步本地全文搜索索引，并对接 `workspace/session-deleted` 事件；在早期版本自动回退至 `ctx.sessionQuery`。0.3 读取工作区路径，0.4 读取默认环境的主目录及资源。仅支持可核验并允许删除的 JSONL 后端（Zstandard 或未压缩）；不支持删除的存储后端（如 SQLite 会话持久化）会安全拒绝删除。重启请求保存于 DSH `json` 键值存储，工作区操作额外保存清单指纹和整区删除标志，不保存文件内容或路径。升级到 0.4 前请备份 DSH 数据，避免其工作区格式迁移影响回退。
+1.5.3 保留 `^0.3.0-rc.3 || ^0.4.0-alpha.1` 支持范围，已在 DSH 桌面版 `0.4.0-rc.2` 服务上通过隔离集成测试。此前版本已验证 `0.3.0-rc.5`、`0.4.0-alpha.1` 和 `0.4.0-rc.1`。在 `0.4.0-alpha.2` 及以上版本优先通过 `ctx.sessionSearch` 同步全文索引，早期版本回退至 `ctx.sessionQuery`。在支持的版本上对接 `workspace/session-deleted` 事件。
+
+0.3 读取工作区路径，0.4 读取默认环境的主目录及资源。清理工作区时，还会通过可用的 DSH 会话状态核对其他会话当前的本机目录及跟随的环境，即使会话已解绑。若解绑会连带移除其他隐藏成员，将停止删除，请先检查已删除对话残留。
+
+仅支持可核验并允许删除的 JSONL 后端（Zstandard 或未压缩）；不支持删除的存储后端（如 SQLite 会话持久化）会安全拒绝删除。重启请求保存于 DSH `json` 键值存储，工作区操作额外保存清单指纹和整区删除标志，不保存文件内容或路径。升级到 0.4 前请备份 DSH 数据，避免其工作区格式迁移影响回退。
 
 扫描与删除入口仅向通过 DSH 认证的 owner 开放，同源校验；插件不上传对话内容，也不访问外部网络。
 
@@ -105,6 +111,8 @@ dsh plugin --profile desktop add dsh-purge-archived
 ## English
 
 **Clean up archived chats** deletes archived DeepSeek Harness conversations. Unloaded chats can be deleted immediately. For an **Idle · loaded** chat, choose **Delete selected** and confirm **Delete on restart**. Undo the request in the panel before quitting if needed.
+
+**Idle · not yet saved** means DSH has not yet written the log, not that a log went missing. Scanning does not force a write. Confirming **Delete on restart** saves and verifies the log before queuing the request. Workspace cleanup is unavailable in this state.
 
 | Goal | Action | Workspace files |
 | --- | --- | --- |
@@ -195,7 +203,11 @@ For a source checkout, point the plugin manager at that directory and keep it in
 
 ### Compatibility and privacy
 
-1.5.2 declares `^0.3.0-rc.3 || ^0.4.0-alpha.1` (`0.3.0-rc.3`–`0.3.x` and `0.4.0-alpha.1`–`0.4.x`, including `0.4.0-rc.1`), with isolated integration tests on `0.3.0-rc.5`, `0.4.0-alpha.1`, and `0.4.0-rc.1`, plus graceful fallbacks for optional fields on earlier 0.3 builds. On `0.4.0-alpha.2+`, search index sync uses `ctx.sessionSearch` and permanent deletions integrate with `workspace/session-deleted`, while earlier releases fall back to `ctx.sessionQuery`. It reads the registered path on 0.3 and default environment resources on 0.4. Only verifiable JSONL backends that support deletion are eligible (Zstandard or uncompressed); non-deletable backends (such as SQLite session persistence) are refused fail-closed. Restart requests use the `json` key-value backend. Workspace operations add a tree fingerprint and a removal flag, not paths or file contents. Back up DSH data before upgrading to 0.4 because its workspace migration affects rollback.
+1.5.3 keeps the `^0.3.0-rc.3 || ^0.4.0-alpha.1` range and passed isolated integration tests on DSH Desktop `0.4.0-rc.2`. Earlier plugin versions were tested on `0.3.0-rc.5`, `0.4.0-alpha.1` and `0.4.0-rc.1`. Search index sync prefers `ctx.sessionSearch` on `0.4.0-alpha.2+` and falls back to `ctx.sessionQuery` on older releases. Permanent deletions integrate with `workspace/session-deleted` where available.
+
+The plugin reads the registered path on 0.3 and default environment resources on 0.4. Workspace cleanup also checks other sessions' current local directories and followed environments where DSH provides these states, even after detachment. Deletion stops if detaching a chat would prune other hidden members. Check deleted chat residue first.
+
+Only verifiable JSONL backends that support deletion are eligible (Zstandard or uncompressed); non-deletable backends (such as SQLite session persistence) are refused fail-closed. Restart requests use the `json` key-value backend. Workspace operations add a tree fingerprint and a removal flag, not paths or file contents. Back up DSH data before upgrading to 0.4 because its workspace migration affects rollback.
 
 Scan and delete entry points are restricted to an authenticated DSH owner and checked for same-origin requests. The plugin uploads no conversation content and makes no outbound network calls.
 

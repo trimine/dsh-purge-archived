@@ -91,6 +91,9 @@ window.__ModuleLoader__.load({
         errProblem: 'Cannot verify this entry. {detail}',
         problem: 'Check failed',
         resident: 'Idle · loaded',
+        unmaterialized: 'Idle · not yet saved',
+        unsavedBody: '“{title}” has no log on disk yet. Confirming saves the log and schedules deletion on the next full DSH restart. Workspace files are kept.',
+        unsavedBatch: 'Delete now: {now}. Delete on restart: {later}, including {unsaved} unsaved chats whose logs will be saved on confirmation. Missing logs: remove {missing} records only. Workspace files are kept.',
         pending: 'Delete on restart',
         undo: 'Undo',
         undoLabel: 'Cancel deletion of {title}',
@@ -201,7 +204,7 @@ window.__ModuleLoader__.load({
         filterLabel: 'Filter by status',
         filterAll: 'All statuses',
         filterReady: 'Delete now',
-        filterResident: 'Idle · loaded',
+        filterResident: 'Idle in memory',
         filterPending: 'Pending restart',
         filterDangling: 'No log',
         filterBlocked: 'Active or failed',
@@ -280,6 +283,9 @@ window.__ModuleLoader__.load({
         errProblem: '无法核实该条目。{detail}',
         problem: '检查失败',
         resident: '空闲 · 已加载',
+        unmaterialized: '空闲 · 未写入磁盘',
+        unsavedBody: '“{title}”的日志尚未写入磁盘。确认后将先保存日志，再安排下次完整重启 DSH 时删除。工作区文件会保留。',
+        unsavedBatch: '立即删除 {now} 个，重启时删除 {later} 个，其中 {unsaved} 个尚未写入磁盘，确认后会先保存日志。另有 {missing} 个无日志条目仅清理登记。工作区文件会保留。',
         pending: '待重启删除',
         undo: '撤销',
         undoLabel: '撤销删除“{title}”',
@@ -390,7 +396,7 @@ window.__ModuleLoader__.load({
         filterLabel: '按状态筛选',
         filterAll: '全部状态',
         filterReady: '可立即删除',
-        filterResident: '空闲 · 已加载',
+        filterResident: '内存中的空闲对话',
         filterPending: '待重启删除',
         filterDangling: '日志已丢失',
         filterBlocked: '活动或异常',
@@ -886,14 +892,16 @@ window.__ModuleLoader__.load({
     }
 
     function selectableRow(row, data) {
-      return row.archived === true && row.live === false && typeof row.logFound === 'boolean' &&
-        !row.problem && !row.pending && (!row.resident || data?.deferAvailable === true)
+      if (row.archived !== true || row.live !== false || row.problem || row.pending) return false
+      if (row.unmaterialized) return row.resident === true && row.logFound === undefined && data?.deferAvailable === true
+      return typeof row.logFound === 'boolean' && (!row.resident || data?.deferAvailable === true)
     }
 
     function stateLabel(row) {
       if (row.problem) return copy('problem')
       if (row.pending) return copy(row.pendingRemoval ? 'removePending' : row.pendingWorkspace ? 'workPending' : 'pending')
       if (row.live) return row.activity?.map(kind => copy(kind)).join(' · ') || copy('live')
+      if (row.unmaterialized) return copy('unmaterialized')
       return row.resident ? copy('resident') : copy('inactive')
     }
 
@@ -1151,6 +1159,7 @@ window.__ModuleLoader__.load({
       const many = count > 1
       const rows = (request.rows ?? []).filter(row => ids.includes(row.sessionId))
       const later = rows.filter(row => row.resident).length
+      const unsaved = rows.filter(row => row.unmaterialized).length
       const missing = rows.filter(row => row.logFound === false).length
       const singleTitle = rows[0]?.title || request.title || ids[0] || translate(t, 'untitled')
       const blocked = request.preparing || request.blocked
@@ -1361,6 +1370,9 @@ window.__ModuleLoader__.load({
       }
       else if (preview && removeWorkspace) body = translate(t, later ? 'removeLater' : 'removeNow')
       else if (preview) body = translate(t, later ? 'workLater' : 'workNow')
+      else if (unsaved) body = many
+        ? translate(t, 'unsavedBatch', { now: count - later - missing, later, unsaved, missing })
+        : translate(t, 'unsavedBody', { title: singleTitle })
       else if (many && missing > 0 && missing < count) {
         body = translate(t, 'mixedBody', { now: count - later - missing, later, missing })
       }
@@ -1616,7 +1628,7 @@ window.__ModuleLoader__.load({
       const trimmedQuery = query.trim().toLowerCase()
       const matchesFilter = (entry) => {
         if (statusFilter === 'ready' && !(selectableRow(entry, data) && !entry.resident && entry.logFound === true)) return false
-        if (statusFilter === 'resident' && !(entry.resident && !entry.live && !entry.pending)) return false
+        if (statusFilter === 'resident' && !(entry.resident && !entry.live && !entry.pending && !entry.problem)) return false
         if (statusFilter === 'pending' && !entry.pending) return false
         if (statusFilter === 'dangling' && entry.logFound !== false) return false
         if (statusFilter === 'blocked' && !(entry.live || entry.problem)) return false
@@ -1985,7 +1997,7 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'dsh-pa-history', disabled: locked, onClick: prepareEmptyWorkspaces }, copy('emptyWsScan')),
             ),
             entries.some(row => row.pending) ? h('p', { role: 'status', className: 'dsh-pa-notice' }, copy('pendingHint')) : null,
-            entries.some(row => row.resident && !row.live && !row.pending) ? h('p', { className: 'dsh-pa-notice' },
+            entries.some(row => row.resident && !row.live && !row.pending) ? h('p', { role: 'status', className: 'dsh-pa-notice' },
               copy(data.deferAvailable ? 'restartHint' : 'errDefer')) : null,
             undoError ? h('p', { role: 'alert', className: 'dsh-pa-error' }, copy('errCancel')) : null,
             loading ? h('progress', { 'aria-label': copy('loading') }) : null,

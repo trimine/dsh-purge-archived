@@ -86,6 +86,16 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
     ctx.provide('schedule', {})
     const persistence = ctx.sessionPersistence
     const registry = ctx.workspaceRegistry
+    const checkLocations = registry.environments && typeof ctx.sessionQuery.observeSession === 'function' &&
+      optionalInstalled('dsh-session-environment') !== undefined
+    if (checkLocations) {
+      // Mount the real location projections. No Agent turns, grants or prompts.
+      ctx.provide('fs', {})
+      ctx.provide('sandboxPolicy', {})
+      ctx.provide('systemPrompt', { context() {}, getContextOrder: () => 1 })
+      await mount('working-directory', { defaultDirectory: root })
+      await mount('session-environment')
+    }
     const regular = path.join(root, 'regular')
     if (phase === 'create') await mkdir(regular)
     const workspace = await registry.create(regular, 'temporary')
@@ -240,6 +250,24 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
           assert.equal(await readFile(path.join(retired, '.previous'), 'utf8'), 'previous chat')
           await registry.environments.setResources(env, resources)
         }
+        if (checkLocations) {
+          for (const [type, data] of [['workspace-root/change', { cwd: retired }],
+            ['environment/change', { id: retiring.defaultEnvironmentId }]]) {
+            const detached = id()
+            const writer = await persistence.create(makeHeader(detached))
+            try {
+              await writer.append([{ type, data, time: Date.now(), seq: 0 }])
+            } finally { await writer.close() }
+            await workspace.attachSession(detached)
+            await workspace.detachSession(detached)
+            const blocked = await request('workspace-preview', { sessionId: last, restart: false }, 409)
+            assert.equal(blocked.code, 'WORKSPACE_SHARED', JSON.stringify(blocked))
+            assert.deepEqual(blocked.detail.otherIds, [detached])
+            await registry.archiveSession(detached)
+            assert.equal((await request('delete', { sessionId: detached })).ok, true)
+          }
+          console.log(`${compression} moved and detached sessions: passed`)
+        }
         const finalPlan = await request('workspace-preview', { sessionId: last, restart: false, removeWorkspace: true })
         assert.equal(finalPlan.preview.files, 1)
         const removal = await request('delete', { sessionId: last,
@@ -314,8 +342,14 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
           try {
             await workspace.attachSession(external)
             await registry.archiveSession(external)
+            // An empty SessionData.flush() need not publish a JSONL generation.
+            // Scanning must not flush it or classify it as a missing log.
+            const scanned = (await request('scan')).entries.find(e => e.sessionId === external)
+            assert.equal(scanned.problem, undefined)
+            assert.ok(scanned.logFound === true || scanned.unmaterialized === true)
             const queuedExt = await request('delete', { sessionIds: [external], restartIds: [external] })
             assert.equal(queuedExt.ok, true, JSON.stringify(queuedExt))
+            assert.equal((await persistence.stat(external)).location.kind, 'jsonl')
             assert.equal((await request('scan')).entries.find(e => e.sessionId === external)?.pending, true)
             await registry.deleteSession(external)
             assert.equal((await request('scan')).entries.find(e => e.sessionId === external), undefined)

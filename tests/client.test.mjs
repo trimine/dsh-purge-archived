@@ -215,6 +215,35 @@ test('only verified rows are selectable and idle is distinct from running', () =
   assert.doesNotMatch(api.describeFailure({ code: 'SESSION_IN_USE' }), /运行中/)
 })
 
+test('an unmaterialized log is restart-only, not a dangling entry or workspace deletion', async () => {
+  const row = archivedRow('lazy', { logFound: undefined, resident: true, unmaterialized: true,
+    inWorkspaces: 1, workspaceMemberCount: 1, header: { cwd: 'C:\\work' } })
+  const calls = []
+  const h = harness(async (url, options) => {
+    calls.push(JSON.parse(options.body))
+    if (url.endsWith('/scan')) return response(pageData([row]))
+    return response({ ok: true, results: [{ sessionId: 'lazy', ok: true, reason: 'deferred' }] })
+  })
+  assert.equal(h.api.selectableRow(row, pageData([])), true)
+  assert.equal(h.api.selectableRow({ ...row, resident: false }, pageData([])), false)
+  assert.equal(h.api.selectableRow(row, { deferAvailable: false }), false)
+  assert.match(h.api.stateLabel(row), /未写入磁盘/)
+  await h.api.prepareMenu('lazy', 'lazy')
+  const dialog = nodes(h.render(h.api.PurgeDialog))
+  assert.match(dialog.find(n => n.props.id === 'dsh-pa-dialog-description').children[0], /先保存日志.*重启.*工作区文件会保留/)
+  assert.ok(!dialog.some(n => n.type === 'input' && n.props.type === 'checkbox'))
+  await dialog.find(n => n.type === 'button' && n.children.includes('下次启动时删除')).props.onClick()
+  assert.deepEqual(calls, [{}, { sessionIds: ['lazy'], restartIds: ['lazy'] }])
+})
+
+test('a batch distinguishes unsaved chats from missing logs and immediate deletions', () => {
+  const h = harness()
+  h.api.setPending({ ids: ['a', 'b', 'c'], rows: [archivedRow('a'),
+    archivedRow('b', { resident: true, unmaterialized: true, logFound: undefined }), archivedRow('c', { logFound: false })] })
+  const dialog = nodes(h.render(h.api.PurgeDialog))
+  assert.match(dialog.find(n => n.props.id === 'dsh-pa-dialog-description').children[0], /立即删除 1 个.*重启时删除 1 个.*1 个尚未写入磁盘.*1 个无日志条目/)
+})
+
 test('single menu requires explicit confirmation and only requests restart for the chosen idle row', async () => {
   const calls = []
   const h = harness(async (url, options) => {

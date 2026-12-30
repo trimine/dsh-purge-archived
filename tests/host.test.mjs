@@ -241,7 +241,7 @@ const exists = (target) =>
     .catch(() => false)
 
 test('cold archived session is deleted while holding the writer lock', async (t) => {
-  const f = await fixture(t)
+  const f = await fixture(t, { members: [ID] })
   const result = await f.request()
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(result.results[0].reason, 'archived')
@@ -366,7 +366,7 @@ for (const type of ['file', 'directory']) {
 }
 for (const fail of ['cache', 'workspace']) {
   test(`${fail} failure keeps the entry visible and retry finishes cleanup`, async t => {
-    const options = { fail }
+    const options = { fail, members: [ID] }
     const f = await fixture(t, options)
     const first = await f.request()
     assert.equal(first.results[0].code, 'CLEANUP_INCOMPLETE')
@@ -473,6 +473,81 @@ test('an unrelated id is not deleted by another id', async (t) => {
 })
 
 const defer = f => f.request('delete', { sessionIds: [ID], restartIds: [ID] })
+
+async function lazySession(t) {
+  const f = await fixture(t, { missingLog: true })
+  const header = { id: ID, version: 4, createdAt: 1, isSeeded: false }
+  const session = { id: ID, header }
+  const snapshot = { header, revision: 'pending' }
+  f.ctx.sessions.get = id => id === ID ? session : undefined
+  f.ctx.sessionPersistence.stat = async id => (await f.stat(id)) ?? (id === ID ? snapshot : undefined)
+  f.ctx.sessionPersistence.list = async () => [await f.ctx.sessionPersistence.stat(ID)]
+  f.ctx.sessions.flush = async target => {
+    assert.equal(target, session)
+    await fs.writeFile(f.log, 'materialized')
+    return true
+  }
+  return f
+}
+
+test('a lazy JSONL session stays read-only on scan and needs explicit restart consent', async t => {
+  const f = await lazySession(t)
+  const scan = await f.request('scan')
+  assert.equal(scan.entries[0].problem, undefined)
+  assert.equal(scan.entries[0].unmaterialized, true)
+  assert.equal(scan.entries[0].logFound, undefined)
+  assert.equal(scan.danglingCount, 0)
+  assert.equal((await f.request()).results[0].code, 'SESSION_RESIDENT')
+  assert.equal((await f.request('delete', { sessionId: ID, missingIds: [ID] })).ok, false)
+  assert.equal(await exists(f.log), false)
+  assert.equal(f.records.size, 0)
+  assert.equal((await defer(f)).results[0].reason, 'deferred')
+  assert.equal(await fs.readFile(f.log, 'utf8'), 'materialized')
+  assert.equal(f.records.size, 1)
+  f.ctx.sessions.get = () => undefined
+  f.ctx.sessionPersistence.stat = f.stat
+  await f.reload(true)
+  assert.equal(await exists(f.log), false)
+  assert.equal(f.archived.size + f.records.size, 0)
+})
+
+test('scan rechecks a JSONL log published between list and the existence probe', async t => {
+  const f = await lazySession(t)
+  f.ctx.sessionPersistence.hasStoredJsonl = async () => {
+    await fs.writeFile(f.log, 'published')
+    return true
+  }
+  const [row] = (await f.request('scan')).entries
+  assert.equal(row.problem, undefined)
+  assert.equal(row.logFound, true)
+  assert.equal(row.unmaterialized, undefined)
+  assert.equal(row.files[0].path, f.log)
+  assert.equal(await fs.readFile(f.log, 'utf8'), 'published')
+})
+
+for (const change of ['wrong session', 'existing artifact', 'no listener', 'no path', 'replaced', 'active']) {
+  test(`lazy JSONL refuses restart deletion: ${change}`, async t => {
+    const f = await lazySession(t)
+    const session = f.ctx.sessions.get(ID)
+    if (change === 'wrong session') session.header = { ...session.header, createdAt: 2 }
+    if (change === 'existing artifact') f.ctx.sessionPersistence.hasStoredJsonl = async () => true
+    const flush = f.ctx.sessions.flush
+    let attempts = 0
+    f.ctx.sessions.flush = async target => {
+      attempts++
+      if (change === 'no listener') return false
+      if (change === 'no path') return true
+      await flush(target)
+      if (change === 'replaced') f.ctx.sessionPersistence.stat = async id => ({ ...await f.stat(id), header: { id, createdAt: 2 } })
+      if (change === 'active') f.ctx.agents.get = () => ({ id: ID, status: 'running' })
+      return true
+    }
+    assert.equal((await defer(f)).ok, false)
+    assert.equal(attempts, ['wrong session', 'existing artifact'].includes(change) ? 0 : 1)
+    assert.equal(f.records.size + f.calls.open, 0)
+    assert.ok(f.archived.has(ID) && f.cache.has(ID))
+  })
+}
 
 test('new and updated metadata do not invalidate restart deletion or get removed', async t => {
   const options = { status: 'idle' }
@@ -867,6 +942,39 @@ test('only the last chat may remove the workspace, including files left by other
   assert.equal(await exists(f.work), false)
   assert.equal(f.ctx.workspaceRegistry.get('ws-1'), undefined)
   assert.equal(f.archived.size + f.cache.size, 0)
+})
+
+test('hidden workspace members block removal, including after a successful preview', async t => {
+  const f = await fixture(t, { workspace: true })
+  const get = f.ctx.storageDomain.get
+  const sessionIds = [ID]
+  f.ctx.storageDomain.get = name => name === 'workspace'
+    ? { table: () => ({ get: () => ({ sessionIds }) }) } : get(name)
+  const preview = await previewRemoval(f)
+  assert.ok(preview.ok)
+  sessionIds.push(OTHER)
+  assert.equal((await confirmRemoval(f, preview)).results[0].code, 'WORKSPACE_RESIDUE')
+  assert.equal((await previewWork(f)).code, 'WORKSPACE_RESIDUE')
+  assert.equal((await f.request()).results[0].code, 'WORKSPACE_RESIDUE')
+  assert.equal(f.calls.open, 0)
+  assert.deepEqual(f.calls.detach, [])
+  assert.ok(await exists(f.log) && await exists(path.join(f.work, '.hidden')))
+})
+
+test('0.4 detaches a missing archived member from its durable owner only', async t => {
+  const unrelated = []
+  const f = await fixture(t, { missingLog: true, otherWorkspaces: [
+    { id: 'ws-2', sessionIds: [], detachSession: async id => unrelated.push(id) },
+  ] })
+  const registry = f.ctx.workspaceRegistry
+  registry.environments = {}
+  registry.resolveBySession = id => id === ID ? registry.get('ws-1') : undefined
+  const get = f.ctx.storageDomain.get
+  f.ctx.storageDomain.get = name => name === 'workspace'
+    ? { table: () => ({ get: key => ({ sessionIds: [key === 'ws-1' ? ID : OTHER] }) }) } : get(name)
+  assert.equal((await f.request()).ok, true)
+  assert.deepEqual(f.calls.detach, [ID])
+  assert.deepEqual(unrelated, [])
 })
 
 test('an empty-only token cannot remove the root, and vice versa', async t => {
@@ -1296,6 +1404,62 @@ test('live session workingDirectory inside workspace blocks workspace preview', 
   const res = await previewWork(f)
   assert.equal(res.status, 409)
   assert.equal(res.code, 'WORKSPACE_SHARED')
+})
+
+test('0.4 checks local moves and followed environments, sharing only current cold lookups', async t => {
+  const snapshot = { header: { id: OTHER, createdAt: 1, cwd: os.tmpdir() }, revision: 'a' }
+  const f = await fixture(t, { workspace: true, members: [], environment: 'first', snapshots: [snapshot],
+    otherWorkspaces: [{ id: 'ws-2', defaultEnvironmentId: 'second', sessionIds: [] }] })
+  const second = path.join(path.dirname(f.work), 'second')
+  await fs.mkdir(second)
+  const mainDirectory = id => id === 'first' ? f.work : second
+  f.ctx.workspaceRegistry.environments = {
+    get: id => ({ id, resources: [{ kind: 'dir', path: mainDirectory(id) }] }), mainDirectory,
+  }
+  let reads = 0, released = 0, error = false, revision = 'a'
+  const values = { workingDirectory: second, environment: null }
+  f.ctx.sessionQuery.observeSession = async (id, opts) => {
+    assert.equal(id, OTHER)
+    assert.equal(opts.projectionMode, 'none')
+    reads++
+    return { source: 'prepared', header: snapshot.header, revision,
+      data: { getState: key => ({ value: values[key], meta: { registered: true, error } }) },
+      [Symbol.dispose]() { released++ } }
+  }
+  const list = await f.request('empty-workspaces', { action: 'list' })
+  assert.equal(list.workspaces[0].eligible, true)
+  assert.equal(list.workspaces[1].code, 'WORKSPACE_SHARED')
+  assert.equal(reads, 1)
+  const review = () => f.request('empty-workspaces', { action: 'preview', workspaceId: 'ws-1' })
+  const preview = await review()
+  assert.ok(preview.ok)
+  values.environment = { id: 'first' }
+  revision = snapshot.revision = 'b'
+  const result = await f.request('empty-workspaces', { action: 'clean', workspaceId: 'ws-1',
+    token: preview.token, name: preview.preview.name })
+  assert.equal(result.code, 'WORKSPACE_SHARED')
+  assert.ok(await exists(path.join(f.work, '.hidden')))
+  error = true
+  assert.equal((await review()).code, 'WORKSPACE_UNVERIFIED')
+  revision = 'c'
+  assert.equal((await review()).code, 'WORKSPACE_CHANGED')
+  assert.equal(reads, released)
+})
+
+test('a live detached session following the same environment counts as a single blocker', async t => {
+  const f = await fixture(t, { workspace: true, environment: 'env' })
+  f.ctx.workspaceRegistry.environments = {
+    get: id => ({ id, resources: [{ kind: 'dir', path: f.work }] }), mainDirectory: () => f.work,
+  }
+  const header = { id: OTHER, cwd: os.tmpdir() }
+  f.ctx.sessionPersistence.list = async () => [{ header }]
+  f.ctx.sessions.list = () => [{ id: OTHER, header, readonlyView: () => ({
+    getState: key => key === 'environment' ? { value: { id: 'env' }, meta: { registered: true } } : undefined,
+  }) }]
+  const result = await previewRemoval(f)
+  assert.equal(result.code, 'WORKSPACE_SHARED')
+  assert.deepEqual(result.detail.otherIds, [OTHER])
+  assert.equal(result.detail.otherCount, 1)
 })
 
 test('CLEANUP_INCOMPLETE preserves workspaceRemoved after successful workspace deletion', async t => {

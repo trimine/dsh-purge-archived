@@ -1,5 +1,19 @@
 # Changelog / 更新记录
 
+## 1.5.3
+
+### 中文
+
+- 在 DSH `0.4.0-rc.2` 的桌面运行时上通过隔离集成测试，新增对应兼容标记，保留原有 `engines.dsh` 范围。
+- 修复空闲会话尚未写出 JSONL 日志，或扫描期间刚好写出时的路径误报。扫描不主动写盘；确认重启删除后，仅刷新所选会话，核实实际日志、会话身份及活动状态后再入队。
+- 删除前核对工作区持久成员，只解绑实际归属，避免连带清除其他隐藏成员。工作区清理在支持的 0.4 服务上还核对其他会话变更后的本机目录和解绑后仍跟随的环境。
+
+### English
+
+- Verify compatibility with the DSH `0.4.0-rc.2` desktop runtime in isolation and add its compatibility marker without changing `engines.dsh`.
+- Recognize idle JSONL sessions before and during first publication. Scans do not force a write. Restart deletion flushes only the selected session and verifies the physical log, identity and activity before queuing it.
+- Check durable workspace membership and detach only from the owning workspace without pruning hidden siblings. On supported 0.4 services, check changed local directories and environments still followed by detached sessions before cleaning a workspace.
+
 ## 1.5.2
 
 ### 中文
