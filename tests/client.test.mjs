@@ -183,7 +183,9 @@ test('page excludes live entries, caps selection and copies raw file paths', asy
   await new Promise(resolve => setImmediate(resolve))
   let tree = h.render(h.api.PurgePage)
   assert.equal(nodes(tree).find(n => n.type === 'input' && n.props.type === 'checkbox').props.disabled, true)
-  nodes(tree).find(n => n.type === 'button' && n.children.includes('全选')).props.onClick()
+  const select = nodes(tree).find(n => n.type === 'button' && n.children.includes('全选'))
+  assert.ok(select.children.includes('（最多 500 条）'))
+  select.props.onClick()
   tree = h.render(h.api.PurgePage)
   assert.equal(nodes(tree).filter(n => n.type === 'input' && n.props.type === 'checkbox' && n.props.checked).length, 500)
   nodes(tree).filter(n => n.props.className === 'dsh-pa-chevron')[1].props.onClick()
@@ -305,7 +307,9 @@ test('pending rows offer undo without sending a deletion request', async () => {
   await new Promise(resolve => setImmediate(resolve))
   const page = nodes(h.render(h.api.PurgePage))
   assert.equal(page.find(node => node.type === 'input' && node.props.type === 'checkbox').props.disabled, true)
-  await page.find(node => node.children.includes('撤销')).props.onClick()
+  const undo = page.find(node => node.children.includes('撤销')).props.onClick()
+  assert.ok(nodes(h.render(h.api.PurgePage)).some(n => n.type === 'progress' && n.props['aria-label'] === '正在撤销…'))
+  await undo
   assert.deepEqual(calls[1], ['/dsh-purge-archived/cancel', { sessionId: 'x' }])
 })
 
@@ -324,6 +328,76 @@ test('slots pair the panel with main and expose a menu action only for archived 
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(open, false)
   assert.equal(h.api.store.pending.rows[0].sessionId, 'x')
+})
+
+test('the archived action coexists with DSH native Delete and follows its availability', () => {
+  const h = harness()
+  const menu = h.slots.get('sidebar.workspaces.session.menu.item').component
+  const snapshot = { archivedSessionIds: ['a'], capabilities: { sessionDelete: true }, deletingSessionIds: [] }
+  const render = state => h.render(menu, { sessionId: 'a', useWorkspaces: selector => selector(state) })
+  assert.ok(nodes(render(snapshot)).some(n => n.children.includes('归档清理选项…')))
+  assert.equal(render({ ...snapshot, deletingSessionIds: ['a'] }), null)
+  assert.equal(render({ ...snapshot, capabilities: { sessionDelete: false } }), null)
+  assert.ok(nodes(render({ archivedSessionIds: ['a'] })).some(n => n.children.includes('永久删除…')))
+})
+
+test('native deletion removes a selection from the page before the archive list catches up', async () => {
+  const data = pageData([archivedRow('a', { logFound: false }), archivedRow('b', { sizeBytes: 10 })])
+  const h = harness(async () => response(data))
+  const snapshot = { archivedSessionIds: ['a', 'b'], capabilities: { sessionDelete: true }, deletingSessionIds: [] }
+  const page = () => nodes(h.render(h.api.PurgePage, { useWorkspaces: selector => selector(snapshot) }))
+  page()
+  const cleanup = h.effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  page().find(n => n.children.includes('全选')).props.onClick()
+  assert.ok(page().some(n => n.children.includes('删除所选（2）')))
+  snapshot.deletingSessionIds = ['a']
+  const updated = page()
+  assert.deepEqual(updated.filter(n => n.props.className === 'dsh-pa-row-id').map(n => n.children[0]), ['b'])
+  assert.equal(updated.find(n => n.children.includes('清理无日志条目（0）')).props.disabled, true)
+  assert.match(updated.find(n => n.props.className === 'dsh-pa-summary').children[0], /已归档 1 个.*无效条目 0 个/)
+  updated.find(n => n.children.includes('删除所选（1）')).props.onClick()
+  assert.deepEqual([...h.api.store.pending.ids], ['b'])
+  cleanup()
+})
+
+test('native deletion frees a batch slot and its failure does not restore old selections', async () => {
+  const entries = Array.from({ length: 501 }, (_, i) => archivedRow(String(i)))
+  const h = harness(async () => response(pageData(entries)))
+  const snapshot = { archivedSessionIds: entries.map(row => row.sessionId), deletingSessionIds: [] }
+  const page = () => nodes(h.render(h.api.PurgePage, { useWorkspaces: selector => selector(snapshot) }))
+  page()
+  const cleanup = h.effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  page().find(n => n.children.includes('全选')).props.onClick()
+  snapshot.deletingSessionIds = ['0', '1']
+  const updated = page()
+  assert.ok(updated.some(n => n.children.includes('删除所选（498）')))
+  updated.find(n => n.props['aria-label'] === '500').props.onChange()
+  assert.ok(page().some(n => n.children.includes('删除所选（499）')))
+  snapshot.deletingSessionIds = ['2']
+  page()
+  h.effects.at(-1)()
+  snapshot.deletingSessionIds = []
+  const recovered = page()
+  assert.ok(recovered.some(n => n.children.includes('删除所选（498）')))
+  for (const id of ['0', '1', '2']) assert.equal(recovered.find(n => n.props['aria-label'] === id).props.checked, false)
+  cleanup()
+})
+
+test('an open confirmation never submits a batch overlapping native deletion', () => {
+  const h = harness()
+  const snapshot = { archivedSessionIds: ['a', 'b'], capabilities: { sessionDelete: true }, deletingSessionIds: ['other'] }
+  h.api.setPending({ ids: ['a', 'b'], rows: [archivedRow('a'), archivedRow('b')] })
+  const render = () => nodes(h.render(h.api.PurgeDialog, { useWorkspaces: selector => selector(snapshot) }))
+  assert.equal(render().filter(n => n.type === 'button').length, 2)
+  snapshot.deletingSessionIds = ['b']
+  const blocked = render()
+  assert.match(blocked.find(n => n.props.id === 'dsh-pa-dialog-description').children[0], /DSH.*删除.*重新核对/)
+  assert.deepEqual(blocked.filter(n => n.type === 'button').map(n => n.children[0]), ['关闭'])
+  h.effects.at(-2)()
+  snapshot.deletingSessionIds = []
+  assert.deepEqual(render().filter(n => n.type === 'button').map(n => n.children[0]), ['关闭'])
 })
 
 const workRow = archivedRow('x', { inWorkspaces: 1, workspaceMemberCount: 1, header: { cwd: 'C:\\work' } })
@@ -554,6 +628,105 @@ test('page displays workspace tags, filters by query/status, sorts by size, and 
   h.effects[0]()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(scanCount, 2)
+})
+
+test('filtered selections stay visible in the count and cannot open a hidden deletion batch', async () => {
+  const rows = [archivedRow('a', { title: 'Alpha', sizeBytes: 1024 }),
+    archivedRow('b', { title: 'Beta', sizeBytes: 2048, resident: true })]
+  const calls = []
+  const h = harness(async url => { calls.push(url); return response(pageData(rows)) })
+  const page = () => nodes(h.render(h.api.PurgePage))
+  const button = label => page().find(n => n.type === 'button' && n.children.includes(label))
+  page()
+  const cleanup = h.effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  button('全选').props.onClick()
+  assert.ok(page().some(n => n.children.includes('已选日志共 3.0 KB')))
+  assert.equal(page().filter(n => n.props['data-selected']).length, 2)
+  page().find(n => n.props.type === 'search').props.onChange({ target: { value: 'Alpha' } })
+  assert.equal(button('删除所选（2）').props.disabled, true)
+  button('删除所选（2）').props.onClick()
+  assert.equal(h.api.store.pending, null)
+  assert.ok(page().some(n => n.props.role === 'status' && /1 条已选对话被筛选隐藏/.test(n.children[0])))
+  button('重置筛选').props.onClick()
+  assert.equal(button('删除所选（2）').props.disabled, false)
+  button('删除所选（2）').props.onClick()
+  assert.deepEqual([...h.api.store.pending.ids], ['a', 'b'])
+  assert.deepEqual(calls, ['/dsh-purge-archived/scan'])
+  cleanup()
+})
+
+test('missing-log cleanup targets visible eligible rows only, not hidden, busy or unsaved chats', async () => {
+  const rows = [archivedRow('a', { title: 'Alpha', logFound: false }),
+    archivedRow('b', { title: 'Beta', logFound: false }),
+    archivedRow('c', { title: 'Alpha busy', logFound: false, live: true }),
+    archivedRow('d', { title: 'Alpha idle', logFound: undefined, resident: true, unmaterialized: true })]
+  const h = harness(async () => response(pageData(rows)))
+  const page = () => nodes(h.render(h.api.PurgePage))
+  page()
+  const cleanup = h.effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(page().some(n => n.children.includes('清理无日志条目（2）')))
+  page().find(n => n.props.type === 'search').props.onChange({ target: { value: 'Alpha' } })
+  const filtered = page()
+  assert.ok(filtered.some(n => n.children.includes('空闲 · 未写入磁盘')))
+  filtered.find(n => n.children.includes('清理无日志条目（1）')).props.onClick()
+  assert.deepEqual([...h.api.store.pending.ids], ['a'])
+  cleanup()
+})
+
+test('review shows each chat and its action, then omits completed chats from a retry', async () => {
+  const rows = [archivedRow('a', { title: 'Alpha' }), archivedRow('b', { title: 'Beta', resident: true }),
+    archivedRow('c', { title: 'Gamma', logFound: false })]
+  const h = harness(async () => response({ ok: false, results: [
+    { sessionId: 'a', ok: true }, { sessionId: 'b', ok: false, code: 'SESSION_IN_USE' },
+    { sessionId: 'c', ok: false, code: 'SESSION_IN_USE' },
+  ] }))
+  h.api.store.deletionAvailable = true
+  h.api.setPending({ ids: ['a', 'b', 'c'], rows })
+  const dialog = () => nodes(h.render(h.api.PurgeDialog))
+  const actions = () => dialog().filter(n => n.type === 'li').map(n => nodes(n)
+    .filter(child => ['strong', 'span', 'code'].includes(child.type)).map(child => child.children[0]))
+  assert.deepEqual(actions(), [['Alpha', '立即删除', 'a'], ['Beta', '下次启动时删除', 'b'], ['Gamma', '仅清理登记', 'c']])
+  await dialog().find(n => n.children.includes('确认删除')).props.onClick()
+  assert.deepEqual(actions(), [['Beta', '下次启动时删除', 'b'], ['Gamma', '仅清理登记', 'c']])
+})
+
+test('a single missing log identifies the workspace, confirms records only, and announces completion', async () => {
+  const h = harness(async () => response({ ok: true, results: [{ ok: true, sessionId: 'gone', reason: 'dangling' }] }))
+  h.api.store.deletionAvailable = true
+  h.api.setPending({ ids: ['gone'], rows: [archivedRow('gone', { title: 'Untitled', workspaceTitles: ['Project A'], logFound: false })] })
+  const dialog = nodes(h.render(h.api.PurgeDialog))
+  const identity = dialog.find(n => n.props.id === 'dsh-pa-identity')
+  assert.ok(identity.children.includes('Project A'))
+  assert.ok(nodes(identity).some(n => n.type === 'code' && n.children.includes('gone')))
+  assert.ok(!dialog.some(n => n.children.includes('永久删除')))
+  await dialog.find(n => n.children.includes('清理登记记录')).props.onClick()
+  assert.equal(h.api.store.pending, null)
+  h.effects.length = 0
+  const receipt = nodes(h.render(h.api.PurgeDialog))
+  assert.ok(receipt.some(n => n.props.role === 'status' && n.children.includes('已清理 1 条归档记录。')))
+  const cleanup = h.effects[1]()
+  assert.equal(h.timers.size, 1)
+  cleanup()
+  assert.equal(h.timers.size, 0)
+})
+
+test('changing the empty workspace clears the previous full removal opt-in', async () => {
+  const h = harness()
+  h.api.setPending({ ids: [], emptyWorkspaces: true, workspaces: [
+    { id: 'one', eligible: true, canRemove: true }, { id: 'two', eligible: true, canRemove: true },
+  ] })
+  const dialog = () => nodes(h.render(h.api.PurgeDialog))
+  const remove = () => dialog().find(n => n.props.type === 'checkbox')
+  dialog()
+  const cleanup = h.effects[0]()
+  remove().props.onChange({ target: { checked: true } })
+  assert.equal(remove().props.checked, true)
+  dialog().filter(n => n.props.type === 'radio')[1].props.onChange()
+  assert.equal(dialog().filter(n => n.props.type === 'radio')[1].props.checked, true)
+  assert.equal(remove().props.checked, false)
+  cleanup()
 })
 
 test('returning Back from workspace preview restores focus to cancel button', async () => {

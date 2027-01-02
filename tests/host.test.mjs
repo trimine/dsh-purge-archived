@@ -74,6 +74,7 @@ async function fixture(t, options = {}) {
     },
     emit: (name, id) => {
       calls.emit.push([name, id])
+      listeners.get(name)?.(id)
       if (options.notifyError) throw new AggregateError([new Error('listener failed')])
     },
     storage: {
@@ -1116,6 +1117,70 @@ test('preview is read-only and ordinary deletion preserves all workspace files',
   assert.deepEqual((await fs.readdir(f.work)).sort(), ['.hidden', 'sub'])
 })
 
+test('0.4.1 installation policy is rechecked before deleting the last chat with its workspace', async t => {
+  const f = await fixture(t, { workspace: true })
+  let protectedNow = false
+  const controller = { async checkResources({ resources }) {
+    assert.deepEqual(resources, [{ kind: 'dir', path: f.work }])
+    return protectedNow ? { unavailable: [], insideInstallationDirectory: resources } : { unavailable: [] }
+  } }
+  f.ctx.get = key => key === 'workspaceController' ? controller : undefined
+  const plan = await previewRemoval(f)
+  assert.equal(plan.ok, true)
+  protectedNow = true
+  assert.equal((await confirmRemoval(f, plan)).results[0].code, 'WORKSPACE_PROTECTED')
+  assert.equal((await previewWork(f)).code, 'WORKSPACE_PROTECTED')
+  assert.ok(await exists(f.log) && f.archived.has(ID))
+  assert.equal((await f.request()).ok, true, 'chat-only deletion is still allowed')
+  assert.ok(await exists(path.join(f.work, '.hidden')))
+})
+
+test('empty workspace cleanup refuses installation paths and inconclusive resource checks', async t => {
+  const f = await fixture(t, { workspace: true, members: [], missingLog: true, unarchived: true })
+  const resource = { kind: 'dir', path: f.work }
+  const controller = { checkResources: async () => ({ unavailable: [], insideInstallationDirectory: [] }) }
+  f.ctx.get = key => key === 'workspaceController' ? controller : undefined
+  const preview = () => f.request('empty-workspaces', { action: 'preview', workspaceId: 'ws-1' })
+  const plan = await preview()
+  assert.equal(plan.ok, true)
+  controller.checkResources = async () => ({ unavailable: [], insideInstallationDirectory: [resource] })
+  const [row] = (await f.request('empty-workspaces', { action: 'list' })).workspaces
+  assert.equal(row.eligible, false)
+  assert.equal(row.code, 'WORKSPACE_PROTECTED')
+  const clean = await f.request('empty-workspaces', { action: 'clean', workspaceId: 'ws-1', token: plan.token, name: 'work' })
+  assert.equal(clean.code, 'WORKSPACE_PROTECTED')
+  for (const response of [{ unavailable: [resource] }, { unavailable: [], insideInstallationDirectory: false }, null]) {
+    controller.checkResources = async () => response
+    assert.equal((await preview()).code, 'WORKSPACE_UNVERIFIED')
+  }
+  controller.checkResources = async () => { throw new Error('controller unavailable') }
+  assert.equal((await preview()).code, 'WORKSPACE_UNVERIFIED')
+  assert.ok(await exists(path.join(f.work, '.hidden')))
+})
+
+test('Desktop installation tree is protected on restart even before the controller mounts', async t => {
+  const options = { workspace: true, attached: true }
+  const f = await fixture(t, options)
+  const key = 'DSH_DESKTOP_INSTALLATION_DIRECTORY'
+  const previous = process.env[key]
+  t.after(() => {
+    if (previous === undefined) delete process.env[key]
+    else process.env[key] = previous
+  })
+  process.env[key] = f.work.slice(0, -1) // a common prefix is not a parent
+  const plan = await previewRemoval(f, true)
+  assert.equal((await confirmRemoval(f, plan, true)).ok, true)
+  options.attached = false
+  process.env[key] = path.dirname(f.work)
+  await f.reload(true)
+  assert.equal(f.records.size, 0)
+  assert.ok(await exists(f.log) && f.archived.has(ID) && await exists(path.join(f.work, '.hidden')))
+  for (const folder of [f.work, path.join(f.work, 'sub')]) {
+    process.env[key] = folder
+    assert.equal((await previewWork(f)).code, 'WORKSPACE_PROTECTED')
+  }
+})
+
 test('a separate confirmation clears the reviewed tree including hidden files and keeps its root', async t => {
   const f = await fixture(t, { workspace: true })
   await fs.mkdir(path.join(f.work, '.git'))
@@ -1925,6 +1990,29 @@ test('0.4 ctx.sessionSearch reports disabled without opening and reports failed 
   assert.equal(calls, 2)
 })
 
+test('0.4.1 Session Controller forwarding emits one removal even if another listener fails', async t => {
+  const f = await fixture(t)
+  f.ctx.parallel = async (name, payload) => {
+    assert.equal(name, 'workspace/session-deleted')
+    assert.deepEqual(payload.sessionIds, [ID])
+    assert.equal(await exists(f.log), false)
+    f.ctx.emit('api-session/removed', ID)
+    await f.listeners.get(name)(payload)
+    throw new Error('another listener failed')
+  }
+  const result = await f.request()
+  assert.equal(result.ok, true)
+  assert.deepEqual(f.calls.emit, [['api-session/removed', ID]])
+  assert.match(result.results[0].warnings[0], /another listener failed/)
+})
+
+test('a removal forwarded for a different session does not suppress the legacy fallback', async t => {
+  const f = await fixture(t)
+  f.ctx.parallel = async () => { f.ctx.emit('api-session/removed', OTHER) }
+  assert.equal((await f.request()).ok, true)
+  assert.deepEqual(f.calls.emit, [['api-session/removed', OTHER], ['api-session/removed', ID]])
+})
+
 test('0.4 workspace/session-deleted is emitted on deletion and cancels pending restart requests on external deletion', async t => {
   const options = { status: 'idle', workspace: true }
   const f = await fixture(t, options)
@@ -1957,4 +2045,5 @@ test('0.4 workspace/session-deleted is emitted on deletion and cancels pending r
   assert.equal(outcome.ok, true)
   assert.ok(outcome.results[0].warnings.some(w => w.includes('deletion notice')))
   assert.deepEqual(parallelCalls, [['workspace/session-deleted', { sessionIds: [ID] }]])
+  assert.deepEqual(f.calls.emit, [['api-session/removed', ID]])
 })

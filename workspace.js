@@ -45,6 +45,9 @@ async function protectedLists() {
   const rawSystemTrees = [
     env.SystemRoot, env.ProgramFiles, env['ProgramFiles(x86)'], env.ProgramData,
     env.APPDATA, env.DSH_HOME, env.DSH_PROFILE_DIR, env.DSH_INSTALL_DIR,
+    // Desktop replaces this whole tree, not just the CLI under DSH_INSTALL_DIR.
+    // Restart requests may run before the Workspace controller is available.
+    env.DSH_DESKTOP_INSTALLATION_DIRECTORY,
     path.join(home, '.dsh'), path.join(home, '.ssh'), path.join(home, '.gnupg'),
     path.join(home, '.config'), path.join(home, 'Library'), import.meta.dirname,
     ...(process.platform === 'win32' ? [] : [
@@ -71,7 +74,7 @@ function refuse(code, detail) {
   throw Object.assign(new Error(code), { workspaceCode: code, ...(detail ? { workspaceDetail: detail } : {}) })
 }
 
-async function protect(root, logDirectory) {
+async function verifyRoot(ctx, root, logDirectory) {
   const volume = path.parse(root).root
   if (!path.isAbsolute(root) || path.resolve(root) !== root || root === volume ||
       (process.platform === 'win32' && !/^[a-z]:\\/i.test(root)) ||
@@ -87,6 +90,25 @@ async function protect(root, logDirectory) {
       systemTrees.some(tree => contains(root, tree) || contains(tree, root))) {
     refuse('WORKSPACE_PROTECTED')
   }
+  await assertPlainPath(root)
+  // The controller may have its own installationDirectory. Only probe the
+  // registry's root, and never treat a failed probe as an empty result.
+  const controller = ctx.get?.('workspaceController')
+  if (typeof controller?.checkResources === 'function') {
+    let check
+    try {
+      check = await controller.checkResources({ resources: [{ kind: 'dir', path: root }] })
+    } catch {
+      refuse('WORKSPACE_UNVERIFIED')
+    }
+    const inside = check?.insideInstallationDirectory // optional since 0.4.1-alpha.1
+    if (inside !== undefined && !Array.isArray(inside)) refuse('WORKSPACE_UNVERIFIED')
+    if (inside?.length) refuse('WORKSPACE_PROTECTED')
+    if (!Array.isArray(check?.unavailable) || check.unavailable.length) refuse('WORKSPACE_UNVERIFIED')
+  }
+  const base = await inspectNode(root)
+  if (!base.isDirectory() || await fs.realpath(root) !== root) refuse('WORKSPACE_UNVERIFIED')
+  return base
 }
 
 // 0.3 registers a path. 0.4 registers an environment; membership alone is
@@ -360,7 +382,7 @@ export async function planWorkspace(ctx, sessionId, facts, removeWorkspace = fal
   if (!root || !cwd || !path.isAbsolute(cwd) || !facts.directory) {
     refuse('WORKSPACE_UNVERIFIED')
   }
-  await protect(root, facts.directory)
+  const base = await verifyRoot(ctx, root, facts.directory)
   if (removeWorkspace && (typeof registry.delete !== 'function' || typeof registry.get !== 'function')) {
     refuse('WORKSPACE_UNVERIFIED')
   }
@@ -369,9 +391,6 @@ export async function planWorkspace(ctx, sessionId, facts, removeWorkspace = fal
     if (current.id !== id || current.root !== root || current.environmentId !== environmentId ||
         (removeWorkspace && registry.get(id)?.id !== id)) refuse('WORKSPACE_CHANGED')
   }
-  await assertPlainPath(root)
-  const base = await inspectNode(root)
-  if (!base.isDirectory() || await fs.realpath(root) !== root) refuse('WORKSPACE_UNVERIFIED')
   if (path.resolve(cwd) !== root) {
     try {
       await assertPlainPath(cwd)
@@ -419,10 +438,7 @@ export async function listEmptyWorkspaces(ctx) {
       const target = emptyWorkspaceTarget(ctx, ws.id)
       root = target.root
       name = path.basename(root)
-      await protect(root)
-      await assertPlainPath(root)
-      const base = await inspectNode(root)
-      if (!base.isDirectory() || await fs.realpath(root) !== root) refuse('WORKSPACE_UNVERIFIED')
+      await verifyRoot(ctx, root)
       await checkUsers(ctx, root, null, target.environmentId, locations, snapshots)
       items.push({ id: ws.id, title: ws.title || name || ws.id, path: root, name, eligible: true, canRemove })
     } catch (error) {
@@ -444,7 +460,7 @@ export async function listEmptyWorkspaces(ctx) {
 export async function planEmptyWorkspace(ctx, workspaceId, removeWorkspace = false) {
   const registry = ctx.workspaceRegistry
   const { id, title, environmentId, root } = emptyWorkspaceTarget(ctx, workspaceId)
-  await protect(root)
+  const base = await verifyRoot(ctx, root)
   if (removeWorkspace && (typeof registry.delete !== 'function' || typeof registry.get !== 'function')) {
     refuse('WORKSPACE_UNVERIFIED')
   }
@@ -453,9 +469,6 @@ export async function planEmptyWorkspace(ctx, workspaceId, removeWorkspace = fal
     if (current.id !== id || current.root !== root || current.environmentId !== environmentId ||
         (removeWorkspace && registry.get(id)?.id !== id)) refuse('WORKSPACE_CHANGED')
   }
-  await assertPlainPath(root)
-  const base = await inspectNode(root)
-  if (!base.isDirectory() || await fs.realpath(root) !== root) refuse('WORKSPACE_UNVERIFIED')
   const locations = new Map()
   const checkWorkspaceUsers = () => checkUsers(ctx, root, null, environmentId, locations)
   await checkWorkspaceUsers()

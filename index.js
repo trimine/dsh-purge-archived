@@ -126,7 +126,7 @@ export async function apply(ctx) {
   const previews = new Map()
   const emptyPreviews = new Map()
   const interrupted = new Map()
-  const selfDeleted = new Set()
+  const selfDeleted = new Map()
   let current
   try {
     pending = await openPending(ctx)
@@ -176,17 +176,17 @@ export async function apply(ctx) {
     }
   })
 
+  // DSH 0.4.1-alpha.2's Session Controller forwards the Workspace event.
+  // Observe the actual delivery: older or partial hosts may not forward it.
+  ctx.on('api-session/removed', sessionId => {
+    const notice = selfDeleted.get(sessionId)
+    if (notice) notice.forwarded = true
+  })
+
   async function notifyDeleted(sessionId, warnings) {
-    try {
-      ctx.emit('api-session/removed', sessionId)
-    } catch (error) {
-      // The deletion committed. Do not offer a destructive retry for a UI notification.
-      const note = `removal notice: ${String(error)}`
-      warnings?.push(note)
-      ctx.logger.warn(`purge-archived: ${note}`)
-    }
     if (typeof ctx.parallel === 'function') {
-      selfDeleted.add(sessionId)
+      const notice = { forwarded: false }
+      selfDeleted.set(sessionId, notice)
       try {
         await ctx.parallel('workspace/session-deleted', { sessionIds: [sessionId] })
       } catch (error) {
@@ -196,6 +196,15 @@ export async function apply(ctx) {
       } finally {
         selfDeleted.delete(sessionId)
       }
+      if (notice.forwarded) return
+    }
+    try {
+      ctx.emit('api-session/removed', sessionId)
+    } catch (error) {
+      // The deletion committed. Do not offer a destructive retry for a UI notification.
+      const note = `removal notice: ${String(error)}`
+      warnings?.push(note)
+      ctx.logger.warn(`purge-archived: ${note}`)
     }
   }
 

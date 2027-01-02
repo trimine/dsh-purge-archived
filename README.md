@@ -4,13 +4,15 @@
 
 ## 中文
 
-**清理已归档对话**用于删除 DeepSeek Harness 本地归档。未加载的对话可立即删除。显示「空闲 · 已加载」时，勾选对话，点击「删除所选」，再确认「下次启动时删除」。重启前可在面板点击「撤销」。
+**清理已归档对话**用于删除 DeepSeek Harness 本地归档。打开侧边栏同名面板，查看归档数量、日志占用和可清理的无日志项。默认保留工作区文件。
+
+勾选对话并点击「删除所选」。确认前可核对工作区和会话 ID；批量操作可展开「核对所选对话」，逐条查看是立即删除、下次启动时删除，还是仅清理登记。对于「空闲 · 已加载」的对话，重启前可在面板点击「撤销」。
 
 「空闲 · 未写入磁盘」表示 DSH 尚未保存这条对话的日志，并非日志丢失。扫描不会主动写盘。确认「下次启动时删除」后，插件会先让 DSH 保存并核验日志，再登记请求。此状态不能同时清理工作区文件。
 
 | 你想做什么 | 选择哪个入口 | 工作区文件 |
 | --- | --- | --- |
-| 永久删除已归档对话 | 「删除所选」或「永久删除…」 | 默认保留 |
+| 永久删除已归档对话 | 「删除所选」或「归档清理选项…」（旧版为「永久删除…」） | 默认保留 |
 | 移除归档列表中已无日志的条目 | 「清理无日志条目」 | 保留 |
 | 核对已删除对话留下的缓存、置顶、工作区关联与孤立子代理日志 | 「检查已删除对话残留」 | 保留 |
 | 清空工作区，或连同根目录和登记一起删除 | 在最后一条有日志的归档对话上单独确认范围 | **永久删除** |
@@ -31,7 +33,7 @@
 
 ### 删除最后一条对话时，清空文件夹或删除整个工作区
 
-**默认只删除对话，保留工作区和文件。** 请先备份。工作区中其他对话必须已永久删除；未归档、已归档、待重启删除都仍算在内。若刚安排了重启删除，请等它实际完成后再刷新。单独勾选最后一条有日志的归档对话，点击「删除所选」，或从该对话的「… → 永久删除…」进入。
+**默认只删除对话，保留工作区和文件。** 请先备份。工作区中其他对话必须已永久删除；未归档、已归档、待重启删除都仍算在内。若刚安排了重启删除，请等它实际完成后再刷新。单独勾选最后一条有日志的归档对话，点击「删除所选」，或从该对话的「… → 归档清理选项…」（旧版为「永久删除…」）进入。
 
 1. 勾选「同时清空工作区文件夹」会保留空的根目录和 DSH 登记。要彻底移除工作区，再勾选「连同根目录一起删除，并从 DSH 移除该工作区」。两项默认都不勾选。
 2. 点击「核对文件范围」。此时尚未删除。请核对完整路径、文件数、子文件夹数和大小。**包括其他已删对话留下的文件、隐藏文件、原有文档、代码和 `.git`，即使与本次对话无关。操作不经过回收站。**
@@ -47,7 +49,7 @@
 
 - 仅列出已核实 0 条可见会话的工作区，并标明不可清理的具体原因（如隐藏的已删除对话关联、孤立子代理日志、重叠工作区等）；被残留关联或孤立子代理拦住时，弹窗内提供直达「检查已删除对话残留」的快捷按钮。
 - 复用与最后一条对话联动清理相同的安全护栏：拒绝多目录工作区、与其他工作区目录重叠、仍有游离或活跃会话指向该目录、受保护目录、链接或跨设备条目以及超过 20,000 个条目或 64 层的目录。
-- 选定工作区后需先点击「核对文件范围」，再输入文件夹名二次确认。默认仅清空文件夹，也可勾选「连同根目录一起删除，并从 DSH 移除该工作区」。文件不经过回收站。
+- 选定工作区后需先点击「核对文件范围」，再输入文件夹名二次确认。默认仅清空文件夹，也可勾选「连同根目录一起删除，并从 DSH 移除该工作区」。切换工作区后需重新勾选。文件不经过回收站。
 
 ### 为什么需要它
 
@@ -65,7 +67,8 @@ DSH 归档后会保留本地对话日志。只有仍在归档列表中的对话�
 ### 面板与入口
 
 - 侧边栏 **清理已归档对话**：列出已归档对话、所属工作区标签、活动状态和日志信息，支持按标题/工作区/会话 ID 搜索、按状态筛选、排序（最近活动 / 占用大小 / 工作区）、批量删除、撤销待重启删除，并提供「检查已删除对话残留」与「清理空工作区」入口。
-- 会话「…」菜单 **永久删除…**：单条删除。
+- 顶部统计显示全部归档；「全选」和「清理无日志条目」只针对当前筛选结果中符合条件的条目，每批最多 500 条。如果筛选隐藏了已选对话，「删除所选」会暂时禁用，请先重置筛选核对，或取消选择。
+- 会话「…」菜单：DSH `0.4.1-alpha.2` 支持内置「删除」时，插件入口为 **归档清理选项…**，旧版为 **永久删除…**。需要重启删除或核对工作区文件时，请选插件入口。内置「删除」使用 DSH 自己的确认流程，还会一并删除关联的子代理和侧对话。
 - 展开条目可查看会话 ID、日志目录、日志文件及大小、缓存状态、日志格式，并复制 ID 或路径。
 
 ### 会删除什么，不会删除什么
@@ -98,7 +101,11 @@ dsh plugin --profile desktop add dsh-purge-archived
 
 ### 兼容性与隐私
 
-1.5.3 保留 `^0.3.0-rc.3 || ^0.4.0-alpha.1` 支持范围，已在 DSH 桌面版 `0.4.0-rc.2` 服务上通过隔离集成测试。此前版本已验证 `0.3.0-rc.5`、`0.4.0-alpha.1` 和 `0.4.0-rc.1`。在 `0.4.0-alpha.2` 及以上版本优先通过 `ctx.sessionSearch` 同步全文索引，早期版本回退至 `ctx.sessionQuery`。在支持的版本上对接 `workspace/session-deleted` 事件。
+1.5.4 保持 `engines.dsh` 范围 `^0.3.0-rc.3 || ^0.4.0-alpha.1`，新增 `0.4.1-alpha.1` 和 `0.4.1-alpha.2` 兼容标记。隔离 Host 测试覆盖桌面版 `0.4.0-rc.2` 和上述两个 npm 预发布版。此前版本已验证 `0.3.0-rc.5`、`0.4.0-alpha.1` 和 `0.4.0-rc.1`。在 `0.4.0-alpha.2` 及以上版本优先通过 `ctx.sessionSearch` 同步全文索引，早期版本回退至 `ctx.sessionQuery`。
+
+插件会从菜单和列表中排除 DSH 客户端标记为正在删除或已删除的对话。若已打开的确认窗口包含这些对话，整批都需重新核对。DSH 已从 `workspace/session-deleted` 转发移除通知时，插件不再重复发送。
+
+插件会保护 DSH 标记的 Windows 桌面安装目录及其子目录。即使该目录已登记为工作区，也不能通过插件清空或移除；仍可选择只删除归档对话。
 
 0.3 读取工作区路径，0.4 读取默认环境的主目录及资源。清理工作区时，还会通过可用的 DSH 会话状态核对其他会话当前的本机目录及跟随的环境，即使会话已解绑。若解绑会连带移除其他隐藏成员，将停止删除，请先检查已删除对话残留。
 
@@ -110,13 +117,15 @@ dsh plugin --profile desktop add dsh-purge-archived
 
 ## English
 
-**Clean up archived chats** deletes archived DeepSeek Harness conversations. Unloaded chats can be deleted immediately. For an **Idle · loaded** chat, choose **Delete selected** and confirm **Delete on restart**. Undo the request in the panel before quitting if needed.
+**Clean up archived chats** deletes archived DeepSeek Harness conversations. Open the sidebar panel to see archive totals, log size and removable entries without logs. Workspace files are kept by default.
+
+Select chats and choose **Delete selected**. Check the workspace and session ID before confirming. For a batch, expand **Review selected chats** to see which chats will be deleted now or on restart and which entries only need their records removed. For an **Idle · loaded** chat, you can undo the request in the panel before quitting.
 
 **Idle · not yet saved** means DSH has not yet written the log, not that a log went missing. Scanning does not force a write. Confirming **Delete on restart** saves and verifies the log before queuing the request. Workspace cleanup is unavailable in this state.
 
 | Goal | Action | Workspace files |
 | --- | --- | --- |
-| Permanently delete an archived chat | **Delete selected** or **Delete permanently…** | Kept by default |
+| Permanently delete an archived chat | **Delete selected** or **Archive cleanup options…** (**Delete permanently…** on older hosts) | Kept by default |
 | Remove an archived entry whose log is missing | **Clean up missing logs** | Kept |
 | Review stale caches, pins, workspace links and orphan subagent logs | **Check deleted chat residue** | Kept |
 | Empty a workspace or also remove its root and registration | Confirm the scope separately on the last archived chat with a log | **Permanently deleted** |
@@ -136,7 +145,7 @@ Choose **Check deleted chat residue** even when the archive is empty. Review the
 
 ### Empty a folder or remove a workspace with its last chat
 
-**Workspace files and registration are kept by default.** Back up the folder first. All other chats must have been permanently removed. Archived, unarchived and pending chats still count. Wait for any queued deletions to complete and refresh. Select the last archived chat with a stored log by itself and choose **Delete selected**, or open **Delete permanently…** in that chat's menu.
+**Workspace files and registration are kept by default.** Back up the folder first. All other chats must have been permanently removed. Archived, unarchived and pending chats still count. Wait for any queued deletions to complete and refresh. Select the last archived chat with a stored log by itself and choose **Delete selected**, or open **Archive cleanup options…** (**Delete permanently…** on older hosts) in that chat's menu.
 
 1. Check **Also empty the workspace folder** to keep the root folder and registration. For full removal, also check **Also delete the root folder and remove the workspace from DSH**. Neither is selected by default.
 2. Choose **Review files**. The preview does not delete anything. Check the full path, file count, subfolder count and size. **This includes files left by deleted chats, hidden files, existing documents, source code and `.git`, even if unrelated to the chat. Deletion bypasses the recycle bin.**
@@ -152,7 +161,7 @@ Even when the archive is empty, choose **Clean up empty workspaces** to handle d
 
 - Lists workspaces with zero visible conversations and explains why ineligible entries are blocked (hidden deleted-chat links, orphan subagent logs, overlapping workspaces, etc.), with an inline **Check deleted chat residue** shortcut when residue blocks cleanup.
 - Reuses the same safety guards as last-chat cleanup: multi-folder environments, overlapping resources of other workspaces, detached or live sessions pointing into the folder, protected paths, links, cross-device entries and trees exceeding 20,000 entries or 64 levels are refused.
-- Review the folder scope first and type the folder name to confirm. By default only the folder contents are emptied; check **Also delete the root folder and remove the workspace from DSH** for full removal. Deletion bypasses the recycle bin.
+- Review the folder scope first and type the folder name to confirm. By default only the folder contents are emptied; check **Also delete the root folder and remove the workspace from DSH** for full removal. Switching workspaces resets this option. Deletion bypasses the recycle bin.
 
 ### Why
 
@@ -170,7 +179,8 @@ Requests expire after seven days. Unarchiving also cancels the request. The plug
 ### Surfaces
 
 - Sidebar **Clean up archived chats**: archived conversations with workspace tags, activity and log details; search by title/workspace/session ID, filter by status, sort by activity/size/workspace, delete in bulk, undo pending restart requests, and open **Check deleted chat residue** or **Clean up empty workspaces**.
-- Session `...` menu **Delete permanently…**: single deletion.
+- The overview covers all archived chats. **Select all** and **Clean up missing logs** only target eligible results in the current filter, up to 500 per batch. If a filter hides selected chats, reset it to review those chats or clear your selection before deleting.
+- Session `...` menu: on DSH `0.4.1-alpha.2` with native deletion, choose **Archive cleanup options…** (**Delete permanently…** on older hosts) for restart deletion or workspace review. DSH's own **Delete** has a separate confirmation flow and also deletes subagent and side conversations.
 - Expand a row for the session ID, log directory, log files and sizes, cache state and log format, with copy buttons.
 
 ### What is and is not deleted
@@ -203,7 +213,11 @@ For a source checkout, point the plugin manager at that directory and keep it in
 
 ### Compatibility and privacy
 
-1.5.3 keeps the `^0.3.0-rc.3 || ^0.4.0-alpha.1` range and passed isolated integration tests on DSH Desktop `0.4.0-rc.2`. Earlier plugin versions were tested on `0.3.0-rc.5`, `0.4.0-alpha.1` and `0.4.0-rc.1`. Search index sync prefers `ctx.sessionSearch` on `0.4.0-alpha.2+` and falls back to `ctx.sessionQuery` on older releases. Permanent deletions integrate with `workspace/session-deleted` where available.
+1.5.4 keeps the `engines.dsh` range `^0.3.0-rc.3 || ^0.4.0-alpha.1` and adds compatibility markers for `0.4.1-alpha.1` and `0.4.1-alpha.2`. Isolated Host tests cover Desktop `0.4.0-rc.2` and both npm prereleases. Earlier plugin versions were tested on `0.3.0-rc.5`, `0.4.0-alpha.1` and `0.4.0-rc.1`. Search index sync prefers `ctx.sessionSearch` on `0.4.0-alpha.2+` and falls back to `ctx.sessionQuery` on older releases.
+
+The plugin excludes chats marked as deleting or deleted by the DSH client from the menu and cleanup list. If an open confirmation overlaps a native deletion, review the batch again. When DSH forwards `workspace/session-deleted` to clients, the plugin no longer sends a duplicate removal notice.
+
+The plugin protects the Windows Desktop installation directory identified by DSH and its subdirectories. Even if already registered as a workspace, they cannot be emptied or removed. Chat-only deletion remains available.
 
 The plugin reads the registered path on 0.3 and default environment resources on 0.4. Workspace cleanup also checks other sessions' current local directories and followed environments where DSH provides these states, even after detachment. Deletion stops if detaching a chat would prune other hidden members. Check deleted chat residue first.
 

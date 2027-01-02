@@ -27,6 +27,8 @@ window.__ModuleLoader__.load({
     const DICT = {
       en: {
         menuItem: 'Delete permanently…',
+        archiveOptions: 'Archive cleanup options…',
+        nativeDeletion: 'DSH is deleting or has already deleted a selected chat. Close this dialog and review the list again.',
         panelLabel: 'Clean up archived chats',
         historyScan: 'Check deleted chat residue', historyTitle: 'Deleted chat residue',
         historyChecking: 'Checking cache, pins and workspace records…', historyRun: 'Clean reviewed records',
@@ -46,22 +48,29 @@ window.__ModuleLoader__.load({
         indexUnused: 'No initialized search index to sync.', indexUnavailable: 'Index sync unavailable.',
         indexFailed: 'Index sync did not finish. You can retry without deleting any chat.',
         pageTitle: 'Clean up archived conversations',
-        pageIntro: 'Files are kept by default. Select the last chat in a workspace on its own to review and confirm emptying its folder or deleting the entire workspace.',
-        summary: '{archived} archived · {dangling} without a stored log · {size} on disk',
+        pageIntro: 'Workspace files are kept by default.',
+        guide: 'Cleanup details',
+        workGuide: 'Select the last chat in a workspace on its own to review its files before emptying the folder or removing the workspace.',
+        summary: '{archived} archived · {dangling} removable entries without logs · {size} on disk',
+        totalArchived: 'Archived chats', totalLogs: 'Log size', totalDangling: 'Removable without logs',
+        selectionSize: 'Selected logs: {size}', selectableCount: '{count} selectable',
+        hiddenSelection: '{count} selected chats are hidden. Reset the filter to review them before deleting.',
+        reviewSelection: 'Review selected chats ({count})', removeRecord: 'Records only',
+        deleteNow: 'Delete now', detailsFor: 'Details: {title}',
         refresh: 'Refresh',
         selectAll: 'Select all',
+        selectionLimit: ' (up to {count})',
         clearSelection: 'Clear',
         deleteSelected: 'Delete selected ({count})',
         deleteDangling: 'Clean up missing logs ({count})',
-        empty: 'No archived conversations.',
-        emptyDangling: 'Nothing to clean up: every archived conversation still has its log.',
+        empty: 'No archived conversations',
+        emptyHint: 'Chats you archive will appear here. You can still check for residue or empty workspaces above.',
         loading: 'Reading archived conversations…',
         columnSession: 'Conversation',
         columnSize: 'On disk',
         columnUpdated: 'Last activity',
         badgeDangling: 'No log',
         badgeDanglingHint: 'No log was found. Only the archive, workspace and projection-cache records will be removed.',
-        badgeUnarchived: 'Workspace residue',
         untitled: 'Untitled',
         title: 'Delete this conversation permanently?',
         titleMany: 'Delete {count} conversations permanently?',
@@ -69,6 +78,9 @@ window.__ModuleLoader__.load({
         bodyMany: 'The complete stored logs of {count} conversations will be removed from disk.',
         bodyDangling: 'No log was found for "{title}". Remove its archive, workspace and projection-cache records?',
         bodyManyDangling: 'No logs were found for these {count} conversations. Remove their archive, workspace and projection-cache records?',
+        recordTitle: 'Remove missing-log records?', recordConfirm: 'Remove records',
+        recordHint: 'Workspace files are kept. Removing these records cannot be undone.',
+        cleanedCount: 'Archived entries cleaned: {count}.',
         hint: 'Once deleted, a conversation cannot be recovered or exported.',
         cancel: 'Cancel',
         close: 'Close',
@@ -96,6 +108,7 @@ window.__ModuleLoader__.load({
         unsavedBatch: 'Delete now: {now}. Delete on restart: {later}, including {unsaved} unsaved chats whose logs will be saved on confirmation. Missing logs: remove {missing} records only. Workspace files are kept.',
         pending: 'Delete on restart',
         undo: 'Undo',
+        undoing: 'Undoing…',
         undoLabel: 'Cancel deletion of {title}',
         restartHint: 'DSH keeps idle conversations open. You can mark them for deletion on the next full restart and undo the request here before quitting.',
         restartPlan: 'Delete now: {now}. Delete on next DSH startup: {later}. You can undo pending deletions on the cleanup page before quitting. Changed logs are skipped. Requests expire in 7 days.',
@@ -182,7 +195,7 @@ window.__ModuleLoader__.load({
         errScan: 'Reading archived conversations failed: {detail}',
         copy: 'Copy',
         copied: 'Copied',
-        details: 'Details',
+        copyFailed: 'Select and copy manually',
         dSessionId: 'Session ID',
         dArchive: 'Archive',
         dWorkspaces: 'Workspaces',
@@ -215,10 +228,11 @@ window.__ModuleLoader__.load({
         filterCount: 'Showing {shown} of {total}',
         filterEmpty: 'No conversations match the current filter.',
         filterReset: 'Reset filter',
-        noWorkspace: 'No workspace',
       },
       zh: {
         menuItem: '永久删除…',
+        archiveOptions: '归档清理选项…',
+        nativeDeletion: '所选对话中有 DSH 正在删除或已删除的条目。请关闭此窗口，重新核对列表。',
         panelLabel: '清理已归档对话',
         historyScan: '检查已删除对话残留', historyTitle: '已删除对话残留',
         historyChecking: '正在核对缓存、置顶和工作区记录…', historyRun: '清理已核对的残留',
@@ -238,22 +252,29 @@ window.__ModuleLoader__.load({
         indexUnused: '没有已初始化的搜索索引可同步。', indexUnavailable: '当前无法同步搜索索引。',
         indexFailed: '搜索索引未能同步。可再次检查，无需重复删除对话。',
         pageTitle: '清理已归档对话',
-        pageIntro: '默认只删除对话，保留工作区文件。单独选择工作区的最后一条对话后，可核对文件范围，再确认清空文件夹或删除整个工作区。',
-        summary: '已归档 {archived} 个 · 无日志的无效条目 {dangling} 个 · 占用 {size}',
+        pageIntro: '默认只删除对话，保留工作区文件。',
+        guide: '清理说明',
+        workGuide: '单独选择工作区的最后一条对话后，可核对文件范围，再确认清空文件夹或删除整个工作区。',
+        summary: '已归档 {archived} 个 · 无日志的无效条目 {dangling} 个 · 日志占用 {size}',
+        totalArchived: '已归档对话', totalLogs: '日志占用', totalDangling: '可清理的无日志项',
+        selectionSize: '已选日志共 {size}', selectableCount: '可选 {count} 条',
+        hiddenSelection: '有 {count} 条已选对话被筛选隐藏。请重置筛选，核对后再删除。',
+        reviewSelection: '核对所选对话（{count}）', removeRecord: '仅清理登记',
+        deleteNow: '立即删除', detailsFor: '对话详情：{title}',
         refresh: '刷新',
         selectAll: '全选',
+        selectionLimit: '（最多 {count} 条）',
         clearSelection: '取消选择',
         deleteSelected: '删除所选（{count}）',
         deleteDangling: '清理无日志条目（{count}）',
-        empty: '没有已归档的对话。',
-        emptyDangling: '没有需要清理的条目：每个归档对话的日志都还在。',
+        empty: '暂无已归档对话',
+        emptyHint: '归档后的对话会显示在这里。你仍可通过上方入口检查残留或清理空工作区。',
         loading: '正在读取已归档对话…',
         columnSession: '对话',
         columnSize: '占用',
         columnUpdated: '最近活动',
         badgeDangling: '日志已丢失',
         badgeDanglingHint: '未找到日志，只清理归档标记、工作区成员记录与投影缓存。',
-        badgeUnarchived: '工作区残留',
         untitled: '未命名',
         title: '永久删除这个对话？',
         titleMany: '永久删除 {count} 个对话？',
@@ -261,6 +282,9 @@ window.__ModuleLoader__.load({
         bodyMany: '这 {count} 个对话的完整日志将从磁盘删除。',
         bodyDangling: '未找到“{title}”的日志，是否清理归档标记、工作区成员记录与投影缓存？',
         bodyManyDangling: '未找到这 {count} 个对话的日志，是否清理归档标记、工作区成员记录与投影缓存？',
+        recordTitle: '清理无日志条目的登记记录？', recordConfirm: '清理登记记录',
+        recordHint: '工作区文件会保留。清理登记记录后无法撤销。',
+        cleanedCount: '已清理 {count} 条归档记录。',
         hint: '对话一旦删除，就无法恢复或导出。',
         cancel: '取消',
         close: '关闭',
@@ -288,6 +312,7 @@ window.__ModuleLoader__.load({
         unsavedBatch: '立即删除 {now} 个，重启时删除 {later} 个，其中 {unsaved} 个尚未写入磁盘，确认后会先保存日志。另有 {missing} 个无日志条目仅清理登记。工作区文件会保留。',
         pending: '待重启删除',
         undo: '撤销',
+        undoing: '正在撤销…',
         undoLabel: '撤销删除“{title}”',
         restartHint: 'DSH 仍加载着部分空闲对话。可选择在下次完整重启时删除，退出前可在这里撤销。',
         restartPlan: '立即删除 {now} 个，下次启动 DSH 时删除 {later} 个。退出前可在清理面板撤销待删除项。日志有变化会跳过，请求 7 天后过期。',
@@ -374,7 +399,7 @@ window.__ModuleLoader__.load({
         errScan: '读取已归档对话失败：{detail}',
         copy: '复制',
         copied: '已复制',
-        details: '详情',
+        copyFailed: '请手动复制',
         dSessionId: '会话 ID',
         dArchive: '归档',
         dWorkspaces: '工作区',
@@ -407,8 +432,29 @@ window.__ModuleLoader__.load({
         filterCount: '显示 {shown} / {total} 条',
         filterEmpty: '没有符合当前筛选条件的对话。',
         filterReset: '重置筛选',
-        noWorkspace: '无工作区',
       },
+    }
+
+    // Small line icons inherit the surrounding text and the current DSH theme.
+    const paths = {
+      archive: 'M3 4h18v5H3zM5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4',
+      disk: 'M3 13l3-9h12l3 9M3 13h18v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM7 16.5h.1M11 16.5h.1',
+      file: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 14h6',
+      folder: 'M3 6a1.5 1.5 0 0 1 1.5-1.5H10l2.5 3H20A1 1 0 0 1 21 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z',
+      history: 'M3 5v5h5M3.5 10a8.5 8.5 0 1 1 2 8M12 7.5V12l3.5 2',
+      refresh: 'M20 4v5h-5M4 20v-5h5M4 10a8.2 8.2 0 0 1 15.8-1M20 14a8.2 8.2 0 0 1-15.8 1',
+      search: 'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM15.2 15.2 21 21',
+      next: 'M9 6l6 6-6 6',
+      trash: 'M3.5 6.5h17M9 6.5v-3h6v3M6 6.5l1 14h10l1-14M10 10.5v6M14 10.5v6',
+      alert: 'M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v4m0 4h.01',
+      info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v5m0-9h.01',
+      check: 'M4 12.5 9.5 18 20 6.5',
+    }
+    function icon(name, size = 16) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      }, h('path', { d: paths[name] }))
     }
 
     const MENU_CSS = `
@@ -418,23 +464,86 @@ window.__ModuleLoader__.load({
 .dsh-pa-menu-item {
   display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: 100%;
   min-height: 34px; margin: 0; padding: 6px 8px; border: 0;
-  border-radius: var(--dsw-radius-md, 8px);
+  border-radius: 8px;
   background: transparent; color: var(--dsw-alias-state-error-primary);
   font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer;
 }
 .dsh-pa-menu-item svg { flex: none; width: 14px; height: 14px; }
 @media (hover: hover) {
   .dsh-pa-menu-item:hover {
-    background: var(--dsw-alias-interactive-bg-hover-danger, color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent));
+    background: color-mix(in srgb, currentColor 10%, transparent);
   }
 }
 .dsh-pa-menu-item:focus-visible {
-  background: var(--dsw-alias-interactive-bg-hover-danger, color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent));
-  outline: none;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px;
 }
 `
 
-    const DIALOG_CSS = `
+    const SHARED_CSS = `
+:is(.dsh-pa-page, .dsh-pa-dialog) {
+  --pa-text: var(--dsw-alias-label-primary);
+  --pa-muted: var(--dsw-alias-label-secondary);
+  --pa-line: var(--dsw-alias-border-l1);
+  --pa-border: var(--dsw-alias-border-l2);
+  --pa-surface: var(--dsw-alias-bg-layer-1);
+  --pa-accent: var(--dsw-alias-brand-primary);
+  --pa-danger: var(--dsw-alias-state-error-primary);
+  --pa-warning: var(--dsw-alias-state-warn-primary);
+  --pa-success: var(--dsw-alias-state-success-primary);
+  --pa-hover: color-mix(in srgb, var(--pa-text) 5%, transparent);
+  --pa-tint: color-mix(in srgb, var(--pa-accent) 8%, transparent);
+  color: var(--pa-text); font-size: 13px; line-height: 20px;
+}
+:is(.dsh-pa-page, .dsh-pa-dialog) :is(input, button, select, summary):focus-visible {
+  outline: 2px solid var(--pa-accent); outline-offset: 2px;
+}
+:is(.dsh-pa-page, .dsh-pa-dialog) :is(button, input, select, summary) { box-sizing: border-box; }
+:is(.dsh-pa-page, .dsh-pa-dialog) :is(button, summary) { cursor: pointer; }
+:is(.dsh-pa-page, .dsh-pa-dialog) :is(button, input, select):disabled { opacity: .5; cursor: not-allowed; }
+:is(.dsh-pa-page, .dsh-pa-dialog) svg { display: block; flex: none; }
+:is(.dsh-pa-page, .dsh-pa-dialog) progress { display: block; width: 100%; height: 5px; accent-color: var(--pa-accent); }
+.dsh-pa-check { width: 16px; height: 16px; margin: 0; accent-color: var(--pa-accent); cursor: pointer; }
+.dsh-pa-code {
+  display: block; min-width: 0; overflow-wrap: anywhere; user-select: text;
+  font: 12px/19px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--pa-muted);
+}
+.dsh-pa-notice, .dsh-pa-error {
+  margin: 10px 0; padding: 9px 12px; border-radius: 8px; font-size: 13px; line-height: 20px;
+  overflow-wrap: anywhere; background: var(--pa-tint); color: var(--pa-text);
+}
+.dsh-pa-error {
+  background: color-mix(in srgb, var(--pa-danger) 9%, transparent);
+  color: color-mix(in srgb, var(--pa-danger) 74%, var(--pa-text));
+}
+.dsh-pa-btn, .dsh-pa-actions button, .dsh-pa-inline-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 34px; max-width: 100%; padding: 6px 12px; border-radius: 8px;
+  font: inherit; font-weight: 500; line-height: 20px; overflow-wrap: anywhere;
+  border: 1px solid var(--pa-border); background: transparent; color: var(--pa-text);
+}
+:is(.dsh-pa-btn, .dsh-pa-actions button, .dsh-pa-inline-btn):hover:not(:disabled) { background: var(--pa-hover); }
+:is(.dsh-pa-btn, .dsh-pa-actions button).dsh-pa-danger:not(:disabled) {
+  color: color-mix(in srgb, var(--pa-danger) 80%, var(--pa-text));
+  border-color: color-mix(in srgb, var(--pa-danger) 24%, transparent);
+  background: color-mix(in srgb, var(--pa-danger) 10%, transparent);
+}
+:is(.dsh-pa-btn, .dsh-pa-actions button).dsh-pa-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--pa-danger) 16%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.dsh-pa-page, .dsh-pa-dialog) :is(button, .dsh-pa-row, .dsh-pa-work) { transition: background-color .14s, color .14s, border-color .14s; }
+  .dsh-pa-chevron svg, .dsh-pa-guide svg { transition: transform .14s; }
+}
+`
+
+    const DIALOG_CSS = `${SHARED_CSS}
+.dsh-pa-receipt {
+  position: fixed; bottom: max(22px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+  z-index: 1000; pointer-events: none; display: flex; align-items: center; gap: 8px; padding: 10px 16px;
+  width: max-content; max-width: 85vw; box-sizing: border-box; border-radius: 12px; font-size: 13px;
+  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-overlay);
+  border: 1px solid var(--dsw-alias-border-l1); box-shadow: 0 4px 18px var(--dsw-alias-border-l2);
+}
+.dsh-pa-receipt svg { flex: none; color: var(--dsw-alias-state-success-primary); }
 .dsh-pa-backdrop {
   position: fixed; inset: 0; z-index: 1000; box-sizing: border-box;
   display: flex; align-items: center; justify-content: center; pointer-events: auto;
@@ -442,51 +551,58 @@ window.__ModuleLoader__.load({
 }
 .dsh-pa-backdrop::before {
   content: ''; position: absolute; inset: var(--dsh-frame-chrome-top, 0px) 0 0;
-  background: var(--dsw-alias-bg-mask-1, color-mix(in srgb, var(--dsw-alias-bg-base) 55%, transparent));
-  backdrop-filter: var(--dsw-mask-blur, none); pointer-events: none;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 15%, transparent);
+  backdrop-filter: blur(3px); pointer-events: none;
 }
 .dsh-pa-dialog {
   position: relative; display: flex; flex-direction: column; min-width: 0;
-  box-sizing: border-box; width: min(440px, 100%); max-height: 100%; overflow: auto;
-  overscroll-behavior: contain; overflow-wrap: anywhere; border-radius: var(--dsw-radius-panel, 16px);
-  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
-  box-shadow: var(--dsw-elevation-prominent, 0 0 0 1px var(--dsw-alias-border-l2));
+  box-sizing: border-box; width: min(500px, 100%); max-height: 100%; overflow: auto;
+  overscroll-behavior: contain; overflow-wrap: anywhere; border-radius: 16px;
+  background: var(--dsw-alias-bg-overlay); border: 1px solid var(--pa-line);
+  box-shadow: 0 8px 28px var(--pa-border);
   font-size: 14px; line-height: 22px; outline: none;
 }
-.dsh-pa-content { padding: 22px 24px 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.dsh-pa-title { margin: 0 0 12px; font-size: 16px; font-weight: 500; line-height: 24px; }
-.dsh-pa-body { margin: 0 0 8px; }
-.dsh-pa-hint { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
-.dsh-pa-error { margin: 8px 0; overflow-wrap: anywhere; color: var(--dsw-alias-state-error-primary); }
-.dsh-pa-notice { margin: 8px 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
-.dsh-pa-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 20px 24px 24px; }
-.dsh-pa-actions button {
-  box-sizing: border-box; min-height: 36px; min-width: 72px; padding: 6px 14px; border-radius: var(--dsw-radius-md, 8px);
-  border: 1px solid var(--dsw-alias-border-l2); font: inherit; line-height: 22px; white-space: normal;
-  background: transparent; color: var(--dsw-alias-label-primary); cursor: pointer;
+.dsh-pa-content { padding: 22px 24px 18px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dsh-pa-title { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 17px; font-weight: 600; line-height: 24px; }
+.dsh-pa-title svg { color: var(--pa-accent); }
+.dsh-pa-title[data-tone='danger'] svg { color: var(--pa-danger); }
+.dsh-pa-title[data-tone='success'] svg { color: var(--pa-success); }
+.dsh-pa-body { margin: 0; user-select: text; }
+.dsh-pa-identity { margin: 8px 0; color: var(--pa-muted); user-select: text; font-size: 13px; }
+.dsh-pa-hint { display: block; margin: 6px 0 0; color: var(--pa-muted); font-size: 13px; line-height: 20px; }
+.dsh-pa-actions {
+  flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px;
+  padding: 14px 24px 18px; border-top: 1px solid var(--pa-line);
 }
-.dsh-pa-actions .dsh-pa-danger { border-color: transparent; color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, currentColor 10%, transparent); font-weight: 500; }
-.dsh-pa-actions button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 15%, transparent); }
-.dsh-pa-actions button:disabled { opacity: .45; cursor: not-allowed; }
-.dsh-pa-dialog :is(input, button, summary):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-.dsh-pa-dialog progress { width: 100%; accent-color: var(--dsw-alias-brand-primary); }
-.dsh-pa-check { width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
-.dsh-pa-work { display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; padding: 14px 0 2px; border-top: 1px solid var(--dsw-alias-border-l1); cursor: pointer; }
-.dsh-pa-work input { flex: none; margin: 4px 0 0; }
+.dsh-pa-actions button { min-height: 36px; min-width: 76px; padding-inline: 14px; }
+.dsh-pa-actions .dsh-pa-review, .dsh-pa-inline-btn { color: var(--pa-accent); background: var(--pa-tint); border-color: transparent; }
+.dsh-pa-dialog progress { margin-top: 14px; }
+.dsh-pa-work {
+  display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 11px 12px;
+  border: 1px solid var(--pa-border); border-radius: 10px; cursor: pointer;
+}
+.dsh-pa-work + .dsh-pa-work { margin-top: 8px; }
+.dsh-pa-work:has(:checked) { background: color-mix(in srgb, var(--pa-warning) 7%, transparent); border-color: color-mix(in srgb, var(--pa-warning) 45%, var(--pa-line)); }
+.dsh-pa-work input { flex: none; margin: 3px 0 0; }
 .dsh-pa-work .dsh-pa-hint { display: block; margin-top: 2px; }
 .dsh-pa-scope { border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 8px; padding: 12px; margin: 14px 0; }
 .dsh-pa-scope code { display: block; white-space: pre-wrap; font-size: 13px; user-select: text; margin-bottom: 4px; }
 .dsh-pa-name { display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; margin: 6px 0 4px; font: inherit; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; color: inherit; background: var(--dsw-alias-bg-layer-1); }
-.dsh-pa-code {
-  display: block; overflow-wrap: anywhere; user-select: text;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px; color: var(--dsw-alias-label-secondary);
+.dsh-pa-dialog details { margin-top: 12px; font-size: 13px; }
+.dsh-pa-dialog summary { width: fit-content; color: var(--pa-accent); font-weight: 500; }
+.dsh-pa-historyids, .dsh-pa-review-list {
+  margin: 8px 0 0; padding: 8px 12px; max-height: 180px; overflow: auto; user-select: text;
+  list-style: none; border: 1px solid var(--pa-line); border-radius: 8px; background: var(--pa-surface);
 }
-.dsh-pa-historyids { max-height: 160px; overflow: auto; user-select: text; }
+.dsh-pa-review-list li { padding: 6px 0; }
+.dsh-pa-review-list li + li { border-top: 1px solid var(--pa-line); }
+.dsh-pa-review-list strong { font-weight: 500; }
+.dsh-pa-review-list span { display: block; color: var(--pa-muted); font-size: 12px; }
 .dsh-pa-wslist { list-style: none; margin: 12px 0 0; padding: 0; max-height: 220px; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
 .dsh-pa-wsitem { padding: 8px 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
 .dsh-pa-wsitem:first-child { border-top: 0; }
-.dsh-pa-wsitem:not(.dsh-pa-wsitem-disabled):hover, .dsh-pa-wsitem-selected { background: var(--dsw-alias-bg-layer-2); }
+.dsh-pa-wsitem:not(.dsh-pa-wsitem-disabled):hover { background: var(--pa-hover); }
+.dsh-pa-wsitem.dsh-pa-wsitem-selected { background: var(--pa-tint); box-shadow: inset 3px 0 var(--pa-accent); }
 .dsh-pa-wslabel { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
 .dsh-pa-wslabel input { flex: none; margin: 2px 0 0; }
 .dsh-pa-wsitem-disabled .dsh-pa-wslabel { cursor: not-allowed; }
@@ -494,164 +610,160 @@ window.__ModuleLoader__.load({
 .dsh-pa-wsinfo { min-width: 0; flex: 1 1 auto; }
 .dsh-pa-wstitle { display: block; font-size: 13px; font-weight: 500; line-height: 18px; }
 .dsh-pa-inline-actions { margin: 10px 0 2px; display: flex; flex-wrap: wrap; gap: 8px; }
-.dsh-pa-inline-btn {
-  box-sizing: border-box; min-height: 30px; padding: 4px 10px; border-radius: var(--dsw-radius-md, 8px);
-  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
-}
-.dsh-pa-inline-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
-.dsh-pa-inline-btn:disabled { opacity: .45; cursor: not-allowed; }
+.dsh-pa-inline-btn { font-size: 13px; }
 @media (max-width: 440px) {
   .dsh-pa-backdrop { padding-inline: 12px; }
-  .dsh-pa-actions { flex-direction: column-reverse; padding: 16px; }
-  .dsh-pa-content { padding: 18px 16px 0; }
+  .dsh-pa-actions { flex-direction: column-reverse; flex-wrap: nowrap; padding: 12px 16px 16px; }
+  .dsh-pa-content { padding: 18px 16px; }
 }
 `
 
-    const PAGE_CSS = `
-.dsh-pa-page { height: 100%; overflow: auto; box-sizing: border-box; padding: 28px 24px 40px; }
-.dsh-pa-page-inner { max-width: 900px; margin: 0 auto; }
-.dsh-pa-page-title { margin: 0 0 6px; font-size: 20px; font-weight: 600; line-height: 28px; color: var(--dsw-alias-label-primary); }
-.dsh-pa-page-intro { margin: 0 0 18px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
-.dsh-pa-error { margin: 8px 0; overflow-wrap: anywhere; color: var(--dsw-alias-state-error-primary); font-size: 13px; line-height: 20px; }
-.dsh-pa-notice { margin: 8px 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
-.dsh-pa-btn {
-  box-sizing: border-box; height: 28px; padding: 0 12px; border-radius: var(--dsw-radius-md, 8px);
-  border: 1px solid var(--dsw-alias-border-l2); background: transparent;
-  color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; cursor: pointer;
+    const PAGE_CSS = `${SHARED_CSS}
+.dsh-pa-page {
+  width: 100%; height: 100%; min-width: 0; box-sizing: border-box; overflow: auto; scroll-padding-top: 96px;
+  padding: 28px clamp(12px, 3%, 32px) 40px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
 }
-.dsh-pa-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
-.dsh-pa-btn:disabled { opacity: .45; cursor: not-allowed; }
-.dsh-pa-btn-danger {
-  border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary);
+html[data-platform='darwin'] .dsh-pa-page { padding-top: var(--dsh-frame-top-clearance, 48px); }
+.dsh-pa-page-inner { max-width: 960px; margin: 0 auto; container: purge-page / inline-size; }
+.dsh-pa-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.dsh-pa-heading h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 30px; }
+.dsh-pa-guide { margin-top: 5px; color: var(--pa-muted); }
+.dsh-pa-guide summary { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; width: fit-content; list-style: none; }
+.dsh-pa-guide summary::-webkit-details-marker { display: none; }
+.dsh-pa-guide summary span { display: inline-flex; align-items: center; gap: 2px; color: var(--pa-accent); }
+.dsh-pa-guide ul { margin: 10px 0 0; padding: 10px 12px 10px 30px; border-radius: 8px; background: var(--pa-hover); }
+.dsh-pa-guide li + li { margin-top: 4px; }
+.dsh-pa-overview {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(24%, max-content); align-items: center;
+  margin: 20px 0; padding: 12px 0; border-radius: 14px; border: 1px solid var(--pa-line);
+  background: linear-gradient(105deg, var(--pa-tint), transparent 68%), var(--pa-surface);
 }
-.dsh-pa-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); }
-.dsh-pa-btn-warn {
-  border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); font-weight: 600;
+.dsh-pa-summary { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.dsh-pa-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; }
+.dsh-pa-metrics > div { padding: 0 clamp(12px, 2.5cqi, 24px); }
+.dsh-pa-metrics > div + div { border-inline-start: 1px solid var(--pa-line); }
+.dsh-pa-metrics dt { display: flex; align-items: center; gap: 6px; color: var(--pa-muted); font-size: 12px; line-height: 17px; }
+.dsh-pa-metrics dt svg { color: var(--pa-accent); }
+.dsh-pa-metrics dd { margin: 5px 0 0; font-size: 22px; font-weight: 600; line-height: 28px; }
+.dsh-pa-utility-bar { padding: 0 12px; border-inline-start: 1px solid var(--pa-line); }
+.dsh-pa-utility-bar button {
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: start; padding: 7px 10px;
+  font: inherit; font-weight: 500; border: 0; border-radius: 7px; background: transparent; color: var(--pa-text);
 }
-.dsh-pa-btn-warn:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); }
-.dsh-pa-page :is(button, input, select):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsh-pa-utility-bar svg { color: var(--pa-muted); }
+.dsh-pa-utility-bar svg:last-child { margin-inline-start: auto; }
+.dsh-pa-utility-bar button:hover:not(:disabled) { background: var(--pa-tint); color: var(--pa-accent); }
+.dsh-pa-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; margin: 18px 0 12px; }
+.dsh-pa-search-box { display: flex; align-items: center; position: relative; min-width: 0; }
+.dsh-pa-search-box svg { position: absolute; inset-inline-start: 11px; color: var(--pa-muted); pointer-events: none; }
+.dsh-pa-search, .dsh-pa-select {
+  height: 36px; width: 100%; min-width: 0; padding: 0 10px; font: inherit;
+  color: var(--pa-text); background: var(--pa-surface); border: 1px solid var(--pa-border); border-radius: 9px;
+}
+.dsh-pa-search { padding-inline-start: 35px; }
+.dsh-pa-search::placeholder { color: var(--pa-muted); opacity: 1; }
+.dsh-pa-select { cursor: pointer; text-overflow: ellipsis; }
+.dsh-pa-select[data-active='true'] { color: var(--pa-accent); border-color: var(--pa-accent); }
+.dsh-pa-select option { background: var(--pa-surface); color: var(--pa-text); }
+.dsh-pa-results { border: 1px solid var(--pa-line); border-radius: 12px; background: var(--pa-surface); }
+.dsh-pa-toolbar, .dsh-pa-pick, .dsh-pa-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .dsh-pa-toolbar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 10px 10px 0 0; border-bottom: 0;
-  background: var(--dsw-alias-bg-layer-1);
+  position: sticky; top: 0; z-index: 1; justify-content: space-between; padding: 10px 14px;
+  background: var(--pa-surface); border-bottom: 1px solid var(--pa-line); border-radius: 12px 12px 0 0;
 }
-.dsh-pa-toolbar-spacer { flex: 1 1 auto; }
-.dsh-pa-summary { color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.dsh-pa-controls {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  padding: 8px 14px; border: 1px solid var(--dsw-alias-border-l1); border-bottom: 0;
-  background: var(--dsw-alias-bg-layer-1);
+.dsh-pa-pick > span { color: var(--pa-muted); font-size: 12px; }
+.dsh-pa-bulk { margin-inline-start: auto; }
+.dsh-pa-link, .dsh-pa-undo {
+  padding: 3px 0; border: 0; background: transparent; font: inherit; font-weight: 500; color: var(--pa-accent);
 }
-.dsh-pa-search {
-  flex: 1 1 220px; min-width: 140px; height: 28px; padding: 0 10px; box-sizing: border-box;
-  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px);
-  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px;
+.dsh-pa-link:hover:not(:disabled), .dsh-pa-undo:hover:not(:disabled) { text-decoration: underline; }
+.dsh-pa-toolbar .dsh-pa-btn { min-height: 32px; padding: 5px 10px; }
+.dsh-pa-toolbar .dsh-pa-notice { box-sizing: border-box; width: 100%; margin: 0; background: color-mix(in srgb, var(--pa-warning) 10%, transparent); }
+.dsh-pa-list { margin: 0; padding: 0; list-style: none; border-radius: 0 0 12px 12px; overflow: clip; }
+.dsh-pa-row, .dsh-pa-columns {
+  display: grid; align-items: center; gap: 12px; padding: 12px 14px;
+  grid-template-columns: 16px minmax(0, 1fr) minmax(132px, 19%) 80px 144px 28px;
 }
-.dsh-pa-select {
-  height: 28px; padding: 0 8px; box-sizing: border-box;
-  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px);
-  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; cursor: pointer;
-}
-.dsh-pa-list {
-  margin: 0; padding: 0; list-style: none;
-  border: 1px solid var(--dsw-alias-border-l1); border-radius: 0 0 10px 10px;
-  background: var(--dsw-alias-bg-layer-1); overflow: hidden;
-}
-.dsh-pa-row {
-  display: grid; grid-template-columns: 24px minmax(0, 1fr) auto auto 24px;
-  align-items: center; gap: 12px;
-  padding: 10px 14px; border-top: 1px solid var(--dsw-alias-border-l1);
-  font-size: 13px;
-}
-.dsh-pa-row:first-child { border-top: 0; }
-.dsh-pa-row:hover { background: var(--dsw-alias-bg-layer-2); }
+.dsh-pa-columns { padding-block: 7px; background: var(--pa-hover); color: var(--pa-muted); font-size: 12px; }
+.dsh-pa-columns > :first-child { grid-column: 2; }
+.dsh-pa-columns > :nth-child(n+3), .dsh-pa-row-meta { text-align: end; }
+.dsh-pa-item + .dsh-pa-item { border-top: 1px solid var(--pa-line); }
+.dsh-pa-row:hover { background: var(--pa-hover); }
+.dsh-pa-row[data-selected='true'] { background: var(--pa-tint); box-shadow: inset 3px 0 var(--pa-accent); }
 .dsh-pa-row-main { min-width: 0; }
-.dsh-pa-row-title {
-  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--dsw-alias-label-primary);
-}
-.dsh-pa-row-sub {
-  display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 2px;
-}
-.dsh-pa-ws-tag {
-  flex: 0 1 auto; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 17px;
-  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary);
-}
-.dsh-pa-row-id {
-  flex: 1 1 auto; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--dsw-alias-label-secondary); font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.dsh-pa-row-meta { color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
-.dsh-pa-badge {
-  display: inline-flex; align-items: center; height: 18px; padding: 0 7px;
-  border-radius: 9px; font-size: 11px; white-space: nowrap;
-  border: 1px solid var(--dsw-alias-state-warn-primary);
-  color: var(--dsw-alias-state-warn-primary);
-}
-.dsh-pa-badge-info { border-color: var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); }
-.dsh-pa-empty {
-  padding: 40px 16px; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 13px;
-  border: 1px solid var(--dsw-alias-border-l1); border-radius: 0 0 10px 10px;
-  background: var(--dsw-alias-bg-layer-1);
-}
-.dsh-pa-empty-action { margin-top: 10px; }
-.dsh-pa-check { width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
-.dsh-pa-check:disabled { cursor: not-allowed; }
-.dsh-pa-item { border-top: 1px solid var(--dsw-alias-border-l1); }
-.dsh-pa-item:first-child { border-top: 0; }
-.dsh-pa-item .dsh-pa-row { border-top: 0; }
+.dsh-pa-check:enabled + .dsh-pa-row-main { cursor: pointer; }
+.dsh-pa-row-title, .dsh-pa-ws-tag, .dsh-pa-row-id { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-pa-row-title { font-size: 14px; font-weight: 500; line-height: 21px; }
+.dsh-pa-row-sub { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--pa-muted); }
+.dsh-pa-ws-tag { flex: none; max-width: 52%; padding: 0 6px; border-radius: 5px; background: var(--pa-hover); font-size: 12px; line-height: 18px; }
+.dsh-pa-row-id { font: 11px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.dsh-pa-row-data { display: contents; }
+.dsh-pa-row-meta { font-size: 12px; color: var(--pa-muted); }
+.dsh-pa-state { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 7px; font-size: 12px; line-height: 18px; }
+.dsh-pa-badge { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; color: var(--pa-muted); }
+.dsh-pa-badge::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pa-dot, var(--dsw-alias-state-idle-primary)); }
+.dsh-pa-badge[data-tone='ready'] { --pa-dot: var(--pa-success); }
+.dsh-pa-badge[data-tone='info'] { --pa-dot: var(--pa-accent); color: var(--pa-text); }
+.dsh-pa-badge[data-tone='warn'] { --pa-dot: var(--pa-warning); color: var(--pa-text); }
+.dsh-pa-badge[data-tone='error'] { --pa-dot: var(--pa-danger); color: var(--pa-text); }
 .dsh-pa-chevron {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
-  background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer;
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px;
+  background: transparent; color: var(--pa-muted);
 }
-.dsh-pa-chevron:hover { background: var(--dsw-alias-bg-layer-2); }
-.dsh-pa-chevron:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
-.dsh-pa-details { padding: 2px 14px 14px 50px; }
+.dsh-pa-chevron:hover, .dsh-pa-chevron[aria-expanded='true'] { background: var(--pa-tint); color: var(--pa-accent); }
+.dsh-pa-chevron[aria-expanded='true'] svg, .dsh-pa-guide[open] svg { transform: rotate(90deg); }
+.dsh-pa-details { padding: 0 14px 14px 42px; }
+.dsh-pa-item .dsh-pa-error { margin: 0 14px 12px; }
 .dsh-pa-detail {
-  display: grid; grid-template-columns: 96px minmax(0, 1fr);
-  gap: 8px 12px; margin: 0; padding: 10px 0 0;
-  border-top: 1px dashed var(--dsw-alias-border-l1); font-size: 12px;
+  display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: baseline;
+  gap: 8px 14px; margin: 0; padding: 14px 16px; border-radius: 10px; font-size: 12px; background: var(--pa-hover);
 }
-.dsh-pa-detail dt { color: var(--dsw-alias-label-secondary); }
-.dsh-pa-detail dd { margin: 0; min-width: 0; color: var(--dsw-alias-label-primary); }
-.dsh-pa-code {
-  display: block; overflow-wrap: anywhere; user-select: text;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px; color: var(--dsw-alias-label-secondary);
-}
-.dsh-pa-file { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.dsh-pa-detail dt { color: var(--pa-muted); }
+.dsh-pa-detail dd { margin: 0; min-width: 0; user-select: text; }
+.dsh-pa-file { display: flex; align-items: baseline; gap: 8px; }
+.dsh-pa-file + .dsh-pa-file { margin-top: 6px; }
+.dsh-pa-file code { flex: 1 1 auto; color: var(--pa-text); }
 .dsh-pa-copy {
-  flex: 0 0 auto; height: 18px; padding: 0 6px; border-radius: 6px;
-  border: 1px solid var(--dsw-alias-border-l2); background: transparent;
-  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; cursor: pointer;
+  flex: none; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--pa-border);
+  background: var(--pa-surface); color: var(--pa-muted); font: inherit; line-height: 18px;
 }
-.dsh-pa-copy:hover { background: var(--dsw-alias-bg-layer-2); }
-.dsh-pa-undo {
-  margin-inline-start: 6px; padding: 1px 4px; border-radius: 4px;
-  font: inherit; border: 0; background: transparent; color: var(--dsw-alias-brand-primary); cursor: pointer;
+.dsh-pa-copy:hover { color: var(--pa-accent); }
+.dsh-pa-empty { display: grid; justify-items: center; gap: 8px; padding: 44px 18px; color: var(--pa-muted); text-align: center; }
+.dsh-pa-empty svg { padding: 12px; box-sizing: content-box; border-radius: 16px; background: var(--pa-tint); color: var(--pa-accent); }
+.dsh-pa-empty strong { color: var(--pa-text); font-size: 15px; font-weight: 500; margin-top: 6px; }
+.dsh-pa-empty span { max-width: 36em; }
+@container purge-page (max-width: 740px) {
+  .dsh-pa-overview { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 0 6px; }
+  .dsh-pa-utility-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 0; border-top: 1px solid var(--pa-line); padding: 6px 8px 0; }
+  .dsh-pa-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .dsh-pa-search-box { grid-column: 1 / -1; }
+  .dsh-pa-columns { display: none; }
+  .dsh-pa-row { grid-template-columns: 16px minmax(0, 1fr) 28px; gap: 6px 10px; }
+  .dsh-pa-row-data { display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; grid-column: 2 / -1; }
+  .dsh-pa-chevron { grid-column: 3; grid-row: 1; }
+  .dsh-pa-row-meta { text-align: start; }
+  .dsh-pa-details { padding: 0 12px 12px; }
 }
-.dsh-pa-undo:hover:not(:disabled) { text-decoration: underline; }
-.dsh-pa-undo:disabled { opacity: .45; cursor: not-allowed; }
-.dsh-pa-history {
-  padding: 6px 10px; margin: 0; background: transparent; color: var(--dsw-alias-label-primary);
-  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px);
-  font: inherit; font-size: 13px; cursor: pointer;
+@container purge-page (max-width: 520px) {
+  .dsh-pa-heading h1 { font-size: 19px; }
+  .dsh-pa-overview { margin: 16px 0; }
+  .dsh-pa-metrics > div { display: flex; flex-direction: column; justify-content: space-between; padding: 0 8px; }
+  .dsh-pa-metrics dt svg { display: none; }
+  .dsh-pa-metrics dd { font-size: 17px; line-height: 22px; }
+  .dsh-pa-utility-bar { grid-template-columns: minmax(0, 1fr); }
+  .dsh-pa-toolbar { position: static; padding: 10px; gap: 8px; }
+  .dsh-pa-bulk { width: 100%; gap: 6px; }
+  .dsh-pa-bulk button { flex: 1 1 auto; }
+  .dsh-pa-row { padding: 12px 10px; }
+  .dsh-pa-detail { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 12px; }
+  .dsh-pa-detail dd + dt { margin-top: 8px; }
+  .dsh-pa-file { flex-wrap: wrap; gap: 4px; }
 }
-.dsh-pa-utility-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
-.dsh-pa-history:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
-.dsh-pa-history:disabled { opacity: .45; cursor: not-allowed; }
-@media (max-width: 640px) {
-  .dsh-pa-page { padding: 16px 10px; }
-  .dsh-pa-row { grid-template-columns: 18px minmax(0, 1fr) auto 24px; gap: 6px; padding: 10px 8px; }
-  .dsh-pa-row-meta:nth-child(4) { grid-row: 2; grid-column: 2 / -1; white-space: normal; }
-  .dsh-pa-details { padding: 2px 10px 12px; }
-  .dsh-pa-detail { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+@container purge-page (max-width: 350px) {
+  .dsh-pa-controls { grid-template-columns: minmax(0, 1fr); }
+  .dsh-pa-bulk button { flex-basis: 100%; }
 }
+@media (max-height: 480px) { .dsh-pa-toolbar { position: static; } }
 `
 
     const MAX_BATCH = 500
@@ -705,10 +817,21 @@ window.__ModuleLoader__.load({
       return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`
     }
 
-    function formatTime(ms) {
-      if (typeof ms !== 'number' || ms <= 0) return '—'
+    // Reuse the formatter across long lists and while typing in the search field.
+    let dateFormat
+    let dateLocale
+    function formatTime(ms, compact = false) {
+      if (!Number.isFinite(ms) || ms <= 0) return '—'
       try {
-        return new Date(ms).toLocaleString(localeId())
+        const locale = localeId()
+        if (!compact) return new Date(ms).toLocaleString(locale)
+        if (dateLocale !== locale) {
+          dateFormat = new Intl.DateTimeFormat(locale, {
+            year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+          })
+          dateLocale = locale
+        }
+        return dateFormat.format(ms)
       } catch {
         return '—'
       }
@@ -897,12 +1020,27 @@ window.__ModuleLoader__.load({
       return typeof row.logFound === 'boolean' && (!row.resident || data?.deferAvailable === true)
     }
 
+    function selectableIds(entries, data) {
+      return new Set(data?.deletionAvailable === true
+        ? entries.filter(row => selectableRow(row, data)).map(row => row.sessionId) : [])
+    }
+
     function stateLabel(row) {
       if (row.problem) return copy('problem')
       if (row.pending) return copy(row.pendingRemoval ? 'removePending' : row.pendingWorkspace ? 'workPending' : 'pending')
       if (row.live) return row.activity?.map(kind => copy(kind)).join(' · ') || copy('live')
       if (row.unmaterialized) return copy('unmaterialized')
+      if (row.logFound === false) return copy('badgeDangling')
       return row.resident ? copy('resident') : copy('inactive')
+    }
+
+    function statusBadge(row, ready) {
+      const tone = row.problem ? 'error' : row.pending || row.live ? 'info'
+        : row.logFound === false || row.resident ? 'warn' : ready ? 'ready' : 'idle'
+      return h('span', {
+        className: 'dsh-pa-badge', 'data-tone': tone,
+        title: row.problem || (row.logFound === false ? copy('badgeDanglingHint') : undefined),
+      }, tone === 'ready' ? copy('filterReady') : stateLabel(row))
     }
 
     async function prepareMenu(id, title) {
@@ -951,7 +1089,7 @@ window.__ModuleLoader__.load({
       if (!plan.ok || !Array.isArray(plan.rows)) blocked = copy('historyError')
       else if (!plan.token) blocked = `${copy('historyNone')} ${copy('historyBody', {
         count: 0, cache: 0, pins: 0, links: 0, skipped: plan.skipped })} ${searchStatus(plan.search)}`
-      store.pending = { ...request, plan, preparing: false, blocked }
+      store.pending = { ...request, plan, preparing: false, blocked, tone: plan.ok && Array.isArray(plan.rows) ? 'info' : 'danger' }
       emit()
     }
 
@@ -970,11 +1108,12 @@ window.__ModuleLoader__.load({
       } else if (res.workspaces.length === 0) {
         blocked = copy('emptyWsNone')
       }
-      store.pending = { ...request, workspaces: res.workspaces ?? [], preparing: false, blocked }
+      store.pending = { ...request, workspaces: res.workspaces ?? [], preparing: false, blocked,
+        tone: res.ok && Array.isArray(res.workspaces) ? 'info' : 'danger' }
       emit()
     }
 
-    /** Clipboard write with a silent failure: the paths stay selectable anyway. */
+    /** Paths remain selectable if the browser denies clipboard access. */
     async function copyText(value) {
       try {
         await navigator.clipboard.writeText(value)
@@ -985,7 +1124,7 @@ window.__ModuleLoader__.load({
     }
 
     function CopyButton(props) {
-      const [done, setDone] = React.useState(false)
+      const [label, setLabel] = React.useState('copy')
       const timerRef = React.useRef(null)
       const mountedRef = React.useRef(true)
       React.useEffect(() => {
@@ -1000,33 +1139,37 @@ window.__ModuleLoader__.load({
         {
           type: 'button',
           className: 'dsh-pa-copy',
+          'aria-live': 'polite',
           onClick: async () => {
             const copied = await copyText(String(props.value))
-            if (!copied || !mountedRef.current) return
-            setDone(true)
+            if (!mountedRef.current) return
+            setLabel(copied ? 'copied' : 'copyFailed')
             clearTimeout(timerRef.current)
-            timerRef.current = setTimeout(() => setDone(false), 1200)
+            timerRef.current = setTimeout(() => setLabel('copy'), copied ? 1500 : 3000)
           },
         },
-        done ? copy('copied') : copy('copy'),
+        copy(label),
       )
     }
 
-    /** Session menu row: visible only on a Session the archive set contains. */
+    // On 0.4.1-alpha.2 the native action hides its targets before the Host
+    // updates the archive list. Older Workspace snapshots omit both fields.
+    function useDeletingIds(props) {
+      const ids = props?.useWorkspaces?.(snapshot => snapshot?.deletingSessionIds)
+      return Array.isArray(ids) ? ids : []
+    }
+
     function PurgeMenuItem(props) {
       const { sessionId, displayTitle, useWorkspaces, useMenuOpenState, t } = props
-      const archived =
-        typeof useWorkspaces === 'function'
-          ? useWorkspaces(
-              (snapshot) =>
-                Array.isArray(snapshot?.archivedSessionIds) &&
-                snapshot.archivedSessionIds.includes(sessionId),
-            )
-          : false
+      const label = useWorkspaces?.(snapshot => {
+        if (!Array.isArray(snapshot?.archivedSessionIds) || !snapshot.archivedSessionIds.includes(sessionId) ||
+            snapshot.deletingSessionIds?.includes(sessionId) || snapshot.capabilities?.sessionDelete === false) return null
+        return snapshot.capabilities?.sessionDelete ? 'archiveOptions' : 'menuItem'
+      })
       const menuState = typeof useMenuOpenState === 'function' ? useMenuOpenState() : undefined
       const closeMenu = menuState?.[1]
 
-      if (archived !== true) return null
+      if (!label) return null
 
       return h(
         React.Fragment,
@@ -1045,23 +1188,8 @@ window.__ModuleLoader__.load({
               void prepareMenu(sessionId, displayTitle ?? '')
             },
           },
-          h(
-            'svg',
-            {
-              viewBox: '0 0 24 24',
-              fill: 'none',
-              stroke: 'currentColor',
-              strokeWidth: 1.8,
-              strokeLinecap: 'round',
-              strokeLinejoin: 'round',
-              'aria-hidden': true,
-            },
-            h('path', { d: 'M4 7h16' }),
-            h('path', { d: 'M9.5 4h5' }),
-            h('path', { d: 'M6.8 7l.8 11.8a2 2 0 0 0 2 1.8h4.8a2 2 0 0 0 2-1.8L17.2 7' }),
-            h('path', { d: 'M10.5 11v6M13.5 11v6' }),
-          ),
-          translate(t, 'menuItem'),
+          icon('trash', 14),
+          translate(t, label),
         ),
       )
     }
@@ -1070,6 +1198,7 @@ window.__ModuleLoader__.load({
     function PurgeDialog(props) {
       const { t } = props
       const request = usePending()
+      const deletingIds = useDeletingIds(props)
       const [busy, setBusy] = React.useState(false)
       const [error, setError] = React.useState(null)
       const [errorAction, setErrorAction] = React.useState(null)
@@ -1082,10 +1211,12 @@ window.__ModuleLoader__.load({
       const [typedName, setTypedName] = React.useState('')
       const nameRef = React.useRef(null)
       const hadPreviewRef = React.useRef(false)
+      const [receipt, setReceipt] = React.useState(null)
       useLocale()
 
       React.useEffect(() => {
         if (request === null) return undefined
+        setReceipt(null)
         setError(null)
         setErrorAction(null)
         setProgress(null)
@@ -1142,6 +1273,22 @@ window.__ModuleLoader__.load({
       }, [request])
 
       React.useEffect(() => {
+        if (!receipt) return
+        const timer = setTimeout(() => setReceipt(null), 4000)
+        return () => clearTimeout(timer)
+      }, [receipt])
+
+      const previous = progress?.request === request ? progress : null
+      const ids = previous?.retry ?? request?.ids ?? []
+      const conflict = !busy && !request?.preparing && !request?.blocked && ids.some(id => deletingIds.includes(id))
+      // Never revive an old confirmation or file preview if native deletion fails.
+      React.useEffect(() => {
+        if (!conflict || store.busy || store.pending !== request) return
+        store.pending = { ...request, blocked: copy('nativeDeletion') }
+        emit()
+      }, [conflict, request])
+
+      React.useEffect(() => {
         if (work?.preview || emptyWs?.preview) {
           hadPreviewRef.current = true
           nameRef.current?.focus()
@@ -1151,18 +1298,21 @@ window.__ModuleLoader__.load({
         }
       }, [work?.preview, emptyWs?.preview])
 
-      if (request === null) return null
+      if (request === null) return receipt ? h(React.Fragment, null,
+        h('style', null, DIALOG_CSS),
+        h('div', { role: 'status', className: 'dsh-pa-receipt' }, icon('check', 18), copy('cleanedCount', receipt)),
+      ) : null
 
-      const previous = progress?.request === request ? progress : null
-      const ids = previous?.retry ?? request.ids
       const count = ids.length
       const many = count > 1
       const rows = (request.rows ?? []).filter(row => ids.includes(row.sessionId))
       const later = rows.filter(row => row.resident).length
       const unsaved = rows.filter(row => row.unmaterialized).length
       const missing = rows.filter(row => row.logFound === false).length
+      const recordsOnly = count > 0 && missing === count
       const singleTitle = rows[0]?.title || request.title || ids[0] || translate(t, 'untitled')
-      const blocked = request.preparing || request.blocked
+      const blockedReason = request.blocked || (conflict && translate(t, 'nativeDeletion'))
+      const blocked = request.preparing || blockedReason
       const singleWorkspace = !blocked && !previous && request.ids.length === 1 && rows[0]?.logFound === true &&
         rows[0].inWorkspaces === 1 && Boolean(rows[0].header?.cwd)
       const canClear = singleWorkspace && rows[0].workspaceMemberCount === 1
@@ -1177,7 +1327,6 @@ window.__ModuleLoader__.load({
       const ewPreview = ewState?.preview ?? null
       const ewRemove = ewState?.removeWorkspace === true
       const activePreview = preview || ewPreview
-      const activeRemove = preview ? removeWorkspace : ewRemove
       const switchEmptyWs = (workspaceId, remove = false) => {
         if (store.busy) return
         const target = emptyWsList?.find(ws => ws.id === workspaceId && ws.eligible)
@@ -1246,7 +1395,8 @@ window.__ModuleLoader__.load({
           const message = outcome.ok
             ? copy(outcome.workspaceRemoved ? 'emptyWsRemoveDone' : 'emptyWsClearDone')
             : `${['NETWORK', 'TIMEOUT', 'ABORTED', 'INVALID_RESPONSE'].includes(outcome.code) ? translate(t, 'errNetwork') : describeFailure(outcome, t, true)} ${translate(t, 'emptyWsRetryReview')}`
-          store.pending = { ids: [], emptyWorkspaces: true, returnFocus: request.returnFocus, blocked: message }
+          store.pending = { ids: [], emptyWorkspaces: true, returnFocus: request.returnFocus, blocked: message,
+            tone: outcome.ok ? 'success' : 'danger' }
           bumpVersion()
           return
         }
@@ -1260,7 +1410,8 @@ window.__ModuleLoader__.load({
           const message = outcome.ok
             ? (indexOnly ? searchStatus(outcome.search) : `${copy('historyDone', outcome)} ${searchStatus(outcome.search)}`)
             : copy(outcome.code === 'HISTORY_EXPIRED' ? 'historyExpired' : 'historyError')
-          store.pending = { ids: [], history: true, returnFocus: request.returnFocus, blocked: message }
+          store.pending = { ids: [], history: true, returnFocus: request.returnFocus, blocked: message,
+            tone: !outcome.ok || outcome.failed || outcome.search === 'failed' ? 'danger' : outcome.skipped ? 'info' : 'success' }
           bumpVersion()
           return
         }
@@ -1310,8 +1461,11 @@ window.__ModuleLoader__.load({
         if (retry.length === 0) {
           setBusy(false)
           if (deferred || refresh || preview || syncIssue) {
-            store.pending = { ...request, blocked: summary }
-          } else setPending(null)
+            store.pending = { ...request, blocked: summary, tone: syncIssue || refresh ? 'info' : 'success' }
+          } else {
+            setReceipt({ count: request.ids.length })
+            setPending(null)
+          }
           bumpVersion()
           return
         }
@@ -1346,12 +1500,13 @@ window.__ModuleLoader__.load({
       const showHistoryShortcut = !busy && !blocked && (errorAction === 'history' || emptyWsNeedsHistory)
       const title = request.emptyWorkspaces
         ? (ewPreview ? copy(ewRemove ? 'emptyWsRemoveTitle' : 'emptyWsClearTitle') : copy('emptyWsTitle'))
-        : request.history ? copy('historyTitle') : blocked ? translate(t, 'panelLabel') : preview ? translate(t, removeWorkspace ? 'removeTitle' : 'workTitle') : many
+        : request.history ? copy('historyTitle') : blocked ? translate(t, 'panelLabel')
+        : recordsOnly ? copy('recordTitle') : preview ? translate(t, removeWorkspace ? 'removeTitle' : 'workTitle') : many
         ? translate(t, 'titleMany', { count })
         : translate(t, 'title')
       let body
       if (request.preparing) body = translate(t, request.emptyWorkspaces ? 'emptyWsChecking' : request.history ? 'historyChecking' : 'loading')
-      else if (request.blocked) body = request.blocked
+      else if (blockedReason) body = blockedReason
       else if (emptyWsList) {
         body = ewPreview
           ? copy(ewRemove ? 'emptyWsRemoveBody' : 'emptyWsClearBody')
@@ -1376,7 +1531,7 @@ window.__ModuleLoader__.load({
       else if (many && missing > 0 && missing < count) {
         body = translate(t, 'mixedBody', { now: count - later - missing, later, missing })
       }
-      else if (rows.length && rows.every(row => row.logFound === false)) {
+      else if (recordsOnly) {
         body = many
           ? translate(t, 'bodyManyDangling', { count })
           : translate(t, 'bodyDangling', { title: singleTitle })
@@ -1389,12 +1544,25 @@ window.__ModuleLoader__.load({
       const action = emptyWsList
         ? (busy ? (ewPreview ? 'emptyWsWorking' : 'workChecking') : ewPreview ? (ewRemove ? 'emptyWsRemoveConfirm' : 'emptyWsClearConfirm') : 'workReview')
         : history ? (busy ? 'historyBusy' : historyHasItems ? 'historyRun' : 'historyIndex')
+        : recordsOnly ? (busy ? 'historyBusy' : 'recordConfirm')
         : busy ? (reviewing ? 'workChecking' : 'working')
         : preview && removeWorkspace ? (later ? 'removeDefer' : 'removeConfirm')
         : preview ? (later ? 'workDefer' : 'workConfirm')
         : reviewing ? 'workReview'
         : later > 0 ? (later === count ? 'restartConfirm' : 'mixedConfirm')
         : many ? 'confirmMany' : 'confirm'
+
+      const reviewOnly = reviewing || (emptyWsList && !ewPreview) || (history && !historyHasItems)
+      const tone = request.preparing ? 'info' : blockedReason ? request.tone ?? 'danger' : reviewOnly ? 'info' : 'danger'
+      const reviewList = many && !blocked && rows.length === count ? h('details', { key: 'selection' },
+        h('summary', { tabIndex: 0 }, copy('reviewSelection', { count })),
+        h('ul', { className: 'dsh-pa-review-list', tabIndex: 0 }, rows.map(row => h('li', { key: row.sessionId },
+          h('strong', null, row.title || copy('untitled')),
+          h('span', null, [copy(row.logFound === false ? 'removeRecord' : row.resident ? 'restartConfirm' : 'deleteNow'),
+            ...(Array.isArray(row.workspaceTitles) ? row.workspaceTitles : [])].join(' · ')),
+          h('code', { className: 'dsh-pa-code' }, row.sessionId),
+        ))),
+      ) : null
 
       return h(
         React.Fragment,
@@ -1417,17 +1585,24 @@ window.__ModuleLoader__.load({
               role: 'dialog',
               ref: dialogRef,
               tabIndex: -1,
-              'aria-busy': busy,
+              'aria-busy': busy || Boolean(request.preparing),
               'aria-modal': 'true',
               'aria-labelledby': 'dsh-pa-dialog-title',
-              'aria-describedby': 'dsh-pa-dialog-description',
+              'aria-describedby': !blocked && count === 1 ? 'dsh-pa-dialog-description dsh-pa-identity' : 'dsh-pa-dialog-description',
             },
             h('div', { className: 'dsh-pa-content' },
-              h('h2', { className: 'dsh-pa-title', id: 'dsh-pa-dialog-title' }, title),
+              h('h2', { className: 'dsh-pa-title', id: 'dsh-pa-dialog-title', 'data-tone': tone },
+                icon(tone === 'success' ? 'check' : tone === 'danger' ? 'alert' : 'info', 21), title),
               h('p', { className: 'dsh-pa-body', id: 'dsh-pa-dialog-description', 'aria-live': 'polite' }, body),
+              !blocked && count === 1 ? h('div', { className: 'dsh-pa-identity', id: 'dsh-pa-identity' },
+                Array.isArray(rows[0]?.workspaceTitles) ? rows[0].workspaceTitles.join(' / ') : null,
+                h('code', { className: 'dsh-pa-code' }, ids[0]),
+              ) : null,
               !blocked && !preview && later > 0 ? h('p', { className: 'dsh-pa-notice' },
                 translate(t, missing ? 'pendingHint' : (count - later === 0 ? 'restartPlanOnly' : 'restartPlan'), { now: count - later, later })) : null,
-              blocked || activePreview || emptyWsList ? null : h('p', { className: 'dsh-pa-hint' }, translate(t, history ? 'historyHint' : 'hint')),
+              blocked || activePreview || emptyWsList ? null : h('p', { className: 'dsh-pa-hint' },
+                translate(t, history ? 'historyHint' : recordsOnly ? 'recordHint' : 'hint')),
+              reviewList,
               history ? h(React.Fragment, null,
                 history.rows.length > 0 && historyOrphans.length > 0 ? h('p', { className: 'dsh-pa-notice' }, copy('historyOrphans', {
                   count: historyOrphans.length, size: historyOrphanBytes ? formatBytes(historyOrphanBytes) : '0 B',
@@ -1435,7 +1610,7 @@ window.__ModuleLoader__.load({
                 h('p', { className: 'dsh-pa-notice' }, searchStatus(history.search)),
                 history.more ? h('p', { className: 'dsh-pa-hint' }, copy('historyMore')) : null,
                 historyHasItems ? h('details', null, h('summary', { tabIndex: 0 }, copy('historyIds')),
-                  h('div', { className: 'dsh-pa-historyids' },
+                  h('div', { className: 'dsh-pa-historyids', tabIndex: 0 },
                     history.rows.map(row => h('code', { className: 'dsh-pa-code', key: `row:${row.id}` }, row.id)),
                     historyOrphans.map(item => h('code', { className: 'dsh-pa-code', key: `orphan:${item.id}` },
                       `${item.id} (${item.origin || 'subagent'}${item.sizeBytes ? ` · ${formatBytes(item.sizeBytes)}` : ''})`)),
@@ -1451,7 +1626,7 @@ window.__ModuleLoader__.load({
                         className: 'dsh-pa-check',
                         disabled: busy || !ws.eligible,
                         checked: ewSelected?.id === ws.id,
-                        onChange: () => switchEmptyWs(ws.id, ewRemove),
+                        onChange: () => switchEmptyWs(ws.id),
                       }),
                       h('span', { className: 'dsh-pa-wsinfo' },
                         h('span', { className: 'dsh-pa-wstitle' }, ws.title || ws.name || ws.id),
@@ -1516,13 +1691,13 @@ window.__ModuleLoader__.load({
                     : ewPreview ? () => switchEmptyWs(ewSelected.id, ewRemove)
                     : close,
                 },
-                translate(t, request.blocked || (emptyWsList && !ewSelected) ? 'close' : activePreview ? 'workBack' : 'cancel'),
+                translate(t, blockedReason || (emptyWsList && !ewSelected) ? 'close' : activePreview ? 'workBack' : 'cancel'),
               ),
               blocked || (emptyWsList && !ewSelected) ? null : h(
                 'button',
                 {
                   type: 'button',
-                  className: reviewing || (emptyWsList && !ewPreview) ? undefined : 'dsh-pa-danger',
+                  className: reviewOnly ? 'dsh-pa-review' : 'dsh-pa-danger',
                   disabled: busy || Boolean(activePreview && typedName !== activePreview.name),
                   onClick: confirm,
                 },
@@ -1566,13 +1741,15 @@ window.__ModuleLoader__.load({
       const archivedKey = typeof props?.useWorkspaces === 'function'
         ? props.useWorkspaces(snapshot => Array.isArray(snapshot?.archivedSessionIds) ? snapshot.archivedSessionIds.join(',') : '')
         : undefined
+      const deletingIds = useDeletingIds(props)
       const [data, setData] = React.useState(null)
       const [loading, setLoading] = React.useState(true)
       const [error, setError] = React.useState(null)
-      const [selected, setSelected] = React.useState(() => new Set())
+      const [selection, setSelected] = React.useState(() => new Set())
       const [expanded, setExpanded] = React.useState(() => new Set())
       const [reloadToken, setReloadToken] = React.useState(0)
-      const [undoing, setUndoing] = React.useState(false)
+      const [undoingId, setUndoingId] = React.useState(null)
+      const undoing = undoingId !== null
       const [undoError, setUndoError] = React.useState(false)
       const [query, setQuery] = React.useState('')
       const [statusFilter, setStatusFilter] = React.useState('all')
@@ -1599,7 +1776,7 @@ window.__ModuleLoader__.load({
           }
           const entries = payload.entries.filter((entry) => entry && typeof entry.sessionId === 'string')
           setData({ ...payload, entries })
-          const available = new Set(entries.filter(entry => selectableRow(entry, payload)).map(entry => entry.sessionId))
+          const available = selectableIds(entries, payload)
           setSelected(previous => new Set([...previous].filter(id => available.has(id))))
         })
         return () => {
@@ -1622,12 +1799,25 @@ window.__ModuleLoader__.load({
         if (!undoing) setReloadToken(value => value + 1)
       }, [archivedKey, undoing])
 
-      const entries = data?.entries ?? []
-      const eligible = entries.filter(entry => selectableRow(entry, data))
-      const dangling = eligible.filter(entry => entry.logFound === false).slice(0, MAX_BATCH)
+      const deleting = new Set(deletingIds)
+      const scanned = data?.entries ?? []
+      const entries = deleting.size ? scanned.filter(entry => !deleting.has(entry.sessionId)) : scanned
+      const selected = deleting.size ? new Set([...selection].filter(id => !deleting.has(id))) : selection
+      // Filter immediately, then forget the old selection even on native failure.
+      React.useEffect(() => {
+        if (selected.size !== selection.size) setSelected(selected)
+      }, [selected, selection])
+
+      const logSize = rows => {
+        const bytes = rows.reduce((total, entry) => total + (entry.sizeBytes || 0), 0)
+        return bytes ? formatBytes(bytes) : '0 B'
+      }
+      const eligibleIds = selectableIds(entries, data)
+      const missing = entries.filter(entry => entry.logFound === false && eligibleIds.has(entry.sessionId))
+      const totalSize = data ? logSize(entries) : '—'
       const trimmedQuery = query.trim().toLowerCase()
       const matchesFilter = (entry) => {
-        if (statusFilter === 'ready' && !(selectableRow(entry, data) && !entry.resident && entry.logFound === true)) return false
+        if (statusFilter === 'ready' && !(eligibleIds.has(entry.sessionId) && !entry.resident && entry.logFound === true)) return false
         if (statusFilter === 'resident' && !(entry.resident && !entry.live && !entry.pending && !entry.problem)) return false
         if (statusFilter === 'pending' && !entry.pending) return false
         if (statusFilter === 'dangling' && entry.logFound !== false) return false
@@ -1651,114 +1841,121 @@ window.__ModuleLoader__.load({
             const rightWs = (right.workspaceTitles?.[0] ?? '\uffff').toLowerCase()
             return leftWs.localeCompare(rightWs) || (right.updatedAt - left.updatedAt) || left.sessionId.localeCompare(right.sessionId)
           })
-      const visibleEligible = visibleEntries.filter(entry => selectableRow(entry, data))
+      const visibleEligible = visibleEntries.filter(entry => eligibleIds.has(entry.sessionId))
       const selectable = visibleEligible.slice(0, MAX_BATCH)
+      // Keep selection across searches, but never submit unseen rows for cleanup.
+      const visibleSelected = visibleEligible.filter(entry => selected.has(entry.sessionId))
+      const hiddenCount = selected.size - visibleSelected.length
+      const dangling = visibleEligible.filter(entry => entry.logFound === false).slice(0, MAX_BATCH)
       const isFiltered = trimmedQuery.length > 0 || statusFilter !== 'all'
-      const allSelected = selectable.length > 0 && selectable.every((entry) => selected.has(entry.sessionId))
+      const canSelectMore = !hiddenCount && visibleSelected.length < selectable.length
       const locked = loading || undoing || error !== null || pending !== null || data?.deletionAvailable !== true
 
       const undo = async (id) => {
         if (undoing) return
-        setUndoing(true)
+        setUndoingId(id)
         const controller = new AbortController()
         undoControllerRef.current = controller
         const outcome = await postJson(ROUTE_CANCEL, { sessionId: id }, controller.signal)
         if (undoControllerRef.current === controller) undoControllerRef.current = null
         if (!mountedRef.current || controller.signal.aborted) return
         setUndoError(outcome.ok !== true)
-        setUndoing(false)
+        setUndoingId(null)
         setReloadToken(value => value + 1)
       }
 
       const toggle = (sessionId) => {
-        if (locked || !eligible.some((entry) => entry.sessionId === sessionId)) return
+        if (locked || !eligibleIds.has(sessionId)) return
         setSelected((previous) => {
-          const next = new Set(previous)
+          const next = new Set([...previous].filter(id => !deleting.has(id)))
           if (next.has(sessionId)) next.delete(sessionId)
           else if (next.size < MAX_BATCH) next.add(sessionId)
           return next
         })
       }
 
-      const openDialog = (ids) => {
-        if (locked) return
-        ids = [...new Set(ids)].filter((id) => eligible.some((entry) => entry.sessionId === id)).slice(0, MAX_BATCH)
-        if (ids.length === 0) return
-        setPending({ ids, rows: eligible.filter(row => ids.includes(row.sessionId)) })
+      const openDialog = (rows) => {
+        if (locked || !rows.length || rows.length > MAX_BATCH) return
+        setPending({ ids: rows.map(row => row.sessionId), rows })
       }
 
-      const toolbar = h(
-        'div',
-        { className: 'dsh-pa-toolbar' },
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'dsh-pa-btn',
+      const resetFilter = () => { setQuery(''); setStatusFilter('all') }
+      const heading = h('header', null,
+        h('div', { className: 'dsh-pa-heading' },
+          h('h1', null, copy('pageTitle')),
+          h('button', {
+            type: 'button', className: 'dsh-pa-btn', disabled: loading || undoing,
             onClick: () => { setUndoError(false); setReloadToken(value => value + 1) },
-            disabled: loading,
-          },
-          copy('refresh'),
+          }, icon('refresh'), copy('refresh')),
         ),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'dsh-pa-btn',
-            disabled: locked || selectable.length === 0,
-            onClick: () =>
-              setSelected(allSelected ? new Set() : new Set(selectable.map((entry) => entry.sessionId))),
-          },
-          copy(allSelected ? 'clearSelection' : 'selectAll'),
-        ),
-        h('div', { className: 'dsh-pa-toolbar-spacer' }),
-        h(
-          'span',
-          { className: 'dsh-pa-summary' },
-          copy('summary', {
-            archived: data?.archivedCount ?? 0,
-            dangling: data?.danglingCount ?? 0,
-            size: data ? (data.totalBytes > 0 ? formatBytes(data.totalBytes) : '0 B') : '—',
-          }),
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'dsh-pa-btn dsh-pa-btn-danger',
-            disabled: locked || selected.size === 0,
-            onClick: () => openDialog([...selected]),
-          },
-          copy('deleteSelected', { count: selected.size }),
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'dsh-pa-btn dsh-pa-btn-warn',
-            disabled: locked || dangling.length === 0,
-            onClick: () => openDialog(dangling.map(entry => entry.sessionId)),
-          },
-          copy('deleteDangling', { count: dangling.length }),
+        h('details', { className: 'dsh-pa-guide' },
+          h('summary', null, copy('pageIntro'), h('span', null, copy('guide'), icon('next', 14))),
+          h('ul', null, ['workGuide', 'batchLimit', 'indexHint'].map(key => h('li', { key }, copy(key)))),
         ),
       )
+      const metric = (glyph, label, value) => h('div', null,
+        h('dt', null, icon(glyph, 15), copy(label)), h('dd', null, data ? value : '—'))
+      const overview = h('div', { className: 'dsh-pa-overview' },
+        h('span', { className: 'dsh-pa-summary', role: 'status' }, data
+          ? copy('summary', { archived: entries.length, dangling: missing.length, size: totalSize }) : ''),
+        h('dl', { className: 'dsh-pa-metrics', 'aria-hidden': true },
+          metric('archive', 'totalArchived', entries.length),
+          metric('disk', 'totalLogs', totalSize),
+          metric('file', 'totalDangling', missing.length),
+        ),
+        h('div', { className: 'dsh-pa-utility-bar' },
+          h('button', { type: 'button', disabled: locked, onClick: () => prepareHistory() },
+            icon('history'), copy('historyScan'), icon('next', 14)),
+          h('button', { type: 'button', disabled: locked, onClick: prepareEmptyWorkspaces },
+            icon('folder'), copy('emptyWsScan'), icon('next', 14)),
+        ),
+      )
+
+      const toolbar = entries.length > 0 ? h('div', { className: 'dsh-pa-toolbar' },
+        h('div', { className: 'dsh-pa-pick' },
+          canSelectMore || selected.size === 0 ? h('button', {
+            type: 'button', className: 'dsh-pa-link', disabled: locked || !selectable.length,
+            onClick: () => setSelected(new Set([...selected, ...selectable.map(entry => entry.sessionId)].slice(0, MAX_BATCH))),
+          }, copy('selectAll'), visibleEligible.length > MAX_BATCH ? copy('selectionLimit', { count: MAX_BATCH }) : null) : null,
+          selected.size ? h('button', {
+            type: 'button', className: 'dsh-pa-link', onClick: () => setSelected(new Set()),
+          }, copy('clearSelection')) : null,
+          h('span', { 'aria-live': 'polite' }, [
+            isFiltered ? copy('filterCount', { shown: visibleEntries.length, total: entries.length }) : '',
+            selected.size ? (hiddenCount ? '' : copy('selectionSize', { size: logSize(visibleSelected) }))
+              : copy('selectableCount', { count: selectable.length }),
+          ].filter(Boolean).join(' · ')),
+          isFiltered ? h('button', { type: 'button', className: 'dsh-pa-link', onClick: resetFilter }, copy('filterReset')) : null,
+        ),
+        h('div', { className: 'dsh-pa-bulk' },
+          h('button', {
+            type: 'button', className: 'dsh-pa-btn', disabled: locked || dangling.length === 0,
+            onClick: () => openDialog(dangling),
+          }, copy('deleteDangling', { count: dangling.length })),
+          h('button', {
+            type: 'button', className: 'dsh-pa-btn dsh-pa-danger',
+            disabled: locked || !visibleSelected.length || hiddenCount > 0,
+            onClick: () => { if (!hiddenCount) openDialog(visibleSelected) },
+          }, icon('trash'), copy('deleteSelected', { count: selected.size })),
+        ),
+        hiddenCount ? h('p', { role: 'status', className: 'dsh-pa-notice' }, copy('hiddenSelection', { count: hiddenCount })) : null,
+      ) : null
 
       const controls = entries.length > 0 ? h(
         'div',
         { className: 'dsh-pa-controls' },
-        h('input', {
-          type: 'search',
-          className: 'dsh-pa-search',
-          value: query,
-          placeholder: copy('searchPlaceholder'),
-          'aria-label': copy('searchLabel'),
-          onChange: event => setQuery(event.target.value),
-        }),
+        h('div', { className: 'dsh-pa-search-box' }, icon('search', 17),
+          h('input', {
+            type: 'search', className: 'dsh-pa-search', value: query,
+            placeholder: copy('searchPlaceholder'), 'aria-label': copy('searchLabel'),
+            onChange: event => setQuery(event.target.value),
+          })),
         h(
           'select',
           {
             className: 'dsh-pa-select',
             value: statusFilter,
+            'data-active': statusFilter !== 'all',
             'aria-label': copy('filterLabel'),
             onChange: event => setStatusFilter(event.target.value),
           },
@@ -1774,6 +1971,7 @@ window.__ModuleLoader__.load({
           {
             className: 'dsh-pa-select',
             value: sortBy,
+            'data-active': sortBy !== 'updated',
             'aria-label': copy('sortLabel'),
             onChange: event => setSortBy(event.target.value),
           },
@@ -1781,8 +1979,6 @@ window.__ModuleLoader__.load({
           h('option', { value: 'size' }, copy('sortSize')),
           h('option', { value: 'workspace' }, copy('sortWorkspace')),
         ),
-        isFiltered ? h('span', { className: 'dsh-pa-summary' },
-          copy('filterCount', { shown: visibleEntries.length, total: entries.length })) : null,
       ) : null
 
       const toggleExpanded = (sessionId) => {
@@ -1798,7 +1994,7 @@ window.__ModuleLoader__.load({
         h(
           'span',
           { className: 'dsh-pa-file', key },
-          h('code', { className: 'dsh-pa-code', style: { flex: '1 1 auto' } }, label),
+          h('code', { className: 'dsh-pa-code' }, label),
           h(CopyButton, { value }),
         )
 
@@ -1851,7 +2047,7 @@ window.__ModuleLoader__.load({
         items.push({ label: copy('dSize'), value: formatBytes(entry.sizeBytes) })
         return h(
           'div',
-          { className: 'dsh-pa-details' },
+          { className: 'dsh-pa-details', id: `dsh-pa-details-${entry.sessionId}` },
           h(
             'dl',
             { className: 'dsh-pa-detail' },
@@ -1865,29 +2061,24 @@ window.__ModuleLoader__.load({
 
       let body
       if (loading && data === null) {
-        body = h('div', { className: 'dsh-pa-empty' }, copy('loading'))
+        body = h('div', { className: 'dsh-pa-empty' }, icon('archive', 26), copy('loading'))
       } else if (error && !data) {
         body = null
       } else if (entries.length === 0) {
-        body = h('div', { className: 'dsh-pa-empty' }, copy('empty'))
+        body = h('div', { className: 'dsh-pa-empty' }, icon('archive', 26),
+          h('strong', null, copy('empty')), h('span', null, copy('emptyHint')))
       } else if (visibleEntries.length === 0) {
-        body = h(
-          'div',
-          { className: 'dsh-pa-empty' },
-          h('div', null, copy('filterEmpty')),
-          h('button', {
-            type: 'button',
-            className: 'dsh-pa-btn dsh-pa-empty-action',
-            onClick: () => { setQuery(''); setStatusFilter('all') },
-          }, copy('filterReset')),
-        )
+        body = h('div', { className: 'dsh-pa-empty' }, icon('search', 26), h('strong', null, copy('filterEmpty')))
       } else {
         body = h(
           'ul',
-          { className: 'dsh-pa-list' },
+          { className: 'dsh-pa-list', 'aria-label': copy('totalArchived') },
           visibleEntries.map((entry) => {
             const open = expanded.has(entry.sessionId)
-            const allowed = selectableRow(entry, data)
+            const allowed = eligibleIds.has(entry.sessionId)
+            const checked = allowed && selected.has(entry.sessionId)
+            const checkId = `dsh-pa-pick-${entry.sessionId}`
+            const detailLabel = copy('detailsFor', { title: entry.title || entry.sessionId })
             const wsLabel = Array.isArray(entry.workspaceTitles) && entry.workspaceTitles.length > 0
               ? entry.workspaceTitles.join(' / ')
               : null
@@ -1896,18 +2087,19 @@ window.__ModuleLoader__.load({
               { className: 'dsh-pa-item', key: entry.sessionId },
               h(
                 'div',
-                { className: 'dsh-pa-row' },
+                { className: 'dsh-pa-row', 'data-selected': checked },
                 h('input', {
+                  id: checkId,
                   type: 'checkbox',
                   className: 'dsh-pa-check',
-                  checked: allowed && selected.has(entry.sessionId),
-                  disabled: locked || !allowed || (!selected.has(entry.sessionId) && selected.size >= MAX_BATCH),
+                  checked,
+                  disabled: locked || !allowed || (!checked && selected.size >= MAX_BATCH),
                   onChange: () => toggle(entry.sessionId),
                   'aria-label': entry.title || entry.sessionId,
                 }),
                 h(
-                  'div',
-                  { className: 'dsh-pa-row-main' },
+                  'label',
+                  { className: 'dsh-pa-row-main', htmlFor: checkId },
                   h(
                     'span',
                     { className: 'dsh-pa-row-title', title: entry.title || entry.sessionId },
@@ -1920,28 +2112,17 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'dsh-pa-row-id', title: entry.sessionId }, entry.sessionId),
                   ),
                 ),
-                h(
-                  'span',
-                  { className: 'dsh-pa-row-meta' },
-                  entry.logFound !== false
-                    ? formatBytes(entry.sizeBytes)
-                    : h(
-                        'span',
-                        { className: 'dsh-pa-badge', title: copy('badgeDanglingHint') },
-                        copy('badgeDangling'),
-                      ),
-                ),
-                h(
-                  'span',
-                  { className: 'dsh-pa-row-meta' },
-                  entry.live || entry.pending || entry.resident || entry.problem
-                    ? h('span', { className: 'dsh-pa-badge dsh-pa-badge-info' }, stateLabel(entry))
-                    : formatTime(entry.updatedAt),
-                  entry.pending ? h('button', {
-                    type: 'button', className: 'dsh-pa-undo', disabled: loading || undoing,
-                    'aria-label': copy('undoLabel', { title: entry.title || entry.sessionId }),
-                    onClick: () => undo(entry.sessionId),
-                  }, copy('undo')) : null,
+                h('div', { className: 'dsh-pa-row-data' },
+                  h('span', { className: 'dsh-pa-state' },
+                    statusBadge(entry, allowed),
+                    entry.pending ? h('button', {
+                      type: 'button', className: 'dsh-pa-undo', disabled: loading || undoing,
+                      'aria-label': copy('undoLabel', { title: entry.title || entry.sessionId }),
+                      onClick: () => undo(entry.sessionId),
+                    }, copy(undoingId === entry.sessionId ? 'undoing' : 'undo')) : null,
+                  ),
+                  h('span', { className: 'dsh-pa-row-meta', title: copy('columnSize') }, formatBytes(entry.sizeBytes)),
+                  h('span', { className: 'dsh-pa-row-meta', title: copy('columnUpdated') }, formatTime(entry.updatedAt, true)),
                 ),
                 h(
                   'button',
@@ -1949,29 +2130,15 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'dsh-pa-chevron',
                     'aria-expanded': open,
-                    'aria-label': copy('details'),
-                    title: copy('details'),
+                    'aria-controls': open ? `dsh-pa-details-${entry.sessionId}` : undefined,
+                    'aria-label': detailLabel,
+                    title: detailLabel,
                     onClick: () => toggleExpanded(entry.sessionId),
                   },
-                  h(
-                    'svg',
-                    {
-                      width: 14,
-                      height: 14,
-                      viewBox: '0 0 24 24',
-                      fill: 'none',
-                      stroke: 'currentColor',
-                      strokeWidth: 2,
-                      strokeLinecap: 'round',
-                      strokeLinejoin: 'round',
-                      'aria-hidden': true,
-                      style: { transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 120ms' },
-                    },
-                    h('path', { d: 'M9 6l6 6-6 6' }),
-                  ),
+                  icon('next'),
                 ),
               ),
-              entry.deferredFailure ? h('div', { className: 'dsh-pa-details dsh-pa-error' },
+              entry.deferredFailure ? h('div', { className: 'dsh-pa-error' },
                 copy('restartFailed', { detail: describeFailure({ code: entry.deferredFailure }) })) : null,
               open ? detailsOf(entry) : null,
             )
@@ -1989,25 +2156,25 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'dsh-pa-page-inner' },
-            h('h1', { className: 'dsh-pa-page-title' }, copy('pageTitle')),
-            h('p', { className: 'dsh-pa-page-intro' }, copy('pageIntro')),
-            h('p', { className: 'dsh-pa-page-intro' }, copy('batchLimit'), ' ', copy('indexHint')),
-            h('div', { className: 'dsh-pa-utility-bar' },
-              h('button', { type: 'button', className: 'dsh-pa-history', disabled: locked, onClick: () => prepareHistory() }, copy('historyScan')),
-              h('button', { type: 'button', className: 'dsh-pa-history', disabled: locked, onClick: prepareEmptyWorkspaces }, copy('emptyWsScan')),
-            ),
+            heading,
+            overview,
             entries.some(row => row.pending) ? h('p', { role: 'status', className: 'dsh-pa-notice' }, copy('pendingHint')) : null,
             entries.some(row => row.resident && !row.live && !row.pending) ? h('p', { role: 'status', className: 'dsh-pa-notice' },
               copy(data.deferAvailable ? 'restartHint' : 'errDefer')) : null,
             undoError ? h('p', { role: 'alert', className: 'dsh-pa-error' }, copy('errCancel')) : null,
-            loading ? h('progress', { 'aria-label': copy('loading') }) : null,
+            visibleEligible.length > MAX_BATCH ? h('p', { className: 'dsh-pa-notice' }, copy('batchLimit')) : null,
+            loading || undoing ? h('progress', { 'aria-label': copy(undoing ? 'undoing' : 'loading') }) : null,
             data?.deletionAvailable === false
               ? h('p', { className: 'dsh-pa-error', role: 'status' }, copy('errUnsafeDelete'))
               : null,
             error === null ? null : h('p', { className: 'dsh-pa-error', role: 'alert' }, error),
-            toolbar,
             controls,
-            body,
+            body ? h('div', { className: 'dsh-pa-results', 'aria-busy': loading || undoing },
+              toolbar,
+              visibleEntries.length ? h('div', { className: 'dsh-pa-columns', 'aria-hidden': true },
+                ['columnSession', 'dState', 'columnSize', 'columnUpdated'].map(key => h('span', { key }, copy(key)))) : null,
+              body,
+            ) : null,
           ),
         ),
       )

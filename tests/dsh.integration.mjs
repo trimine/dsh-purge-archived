@@ -14,12 +14,23 @@ import * as plugin from '../index.js'
 const requireDSH = createRequire(path.join(process.env.DSH_INSTALL_DIR, 'package.json'))
 const installed = name => requireDSH(`@deepseek-ai/${name}`)
 function optionalInstalled(name) {
-  try { return installed(name) } catch { return undefined }
+  try { requireDSH.resolve(`@deepseek-ai/${name}`) } catch (error) {
+    if (error.code === 'MODULE_NOT_FOUND') return undefined
+    throw error
+  }
+  return installed(name)
 }
 const hasSessionSearch = optionalInstalled('dsh-session-search-sqlite') !== undefined
 const hasSqlitePersistence = optionalInstalled('dsh-session-persistence-sqlite') !== undefined
 const { Context } = installed('cordis')
 const { buildSessionHeader } = installed('dsh-session')
+// Keep the handle separate from its awaited value. Cordis 4.3.1 resolves
+// function plugins to undefined; older hosts expose plugin() instead of use().
+function use(ctx, pkg, config) {
+  const component = pkg.default ?? pkg
+  return typeof ctx.use === 'function' ? ctx.use(component, config) : ctx.plugin(component, config)
+}
+
 const id = () => `session-${randomUUID()}`
 const prefix = 'dsh-purge-integration-'
 const userPromptEvent = (seq, text) => ({
@@ -38,10 +49,7 @@ const userPromptEvent = (seq, text) => ({
 async function host(root, phase, [idle, cold, keep, project], compression) {
   const ctx = new Context()
   const routes = new Map()
-  function mount(name, config) {
-    const pkg = installed(`dsh-${name}`)
-    return ctx.plugin(pkg.default ?? pkg, config).await()
-  }
+  const mount = (name, config) => use(ctx, installed(`dsh-${name}`), config)
   async function request(action, body = {}, expectedStatus = 200) {
     const req = Readable.from([Buffer.from(JSON.stringify(body))])
     req.method = 'POST'
@@ -66,6 +74,17 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
     await mount('session-projection-cache', { writeEveryEvents: 200, writeIntervalMs: 5000 })
     await mount('agent')
     await mount('workspace')
+    // Exercise the real Windows Desktop policy without using an installation
+    // path or changing the process environment. Older controllers omit it.
+    const installation = path.join(root, 'desktop')
+    const controller = optionalInstalled('dsh-api-workspace-controller')?.WorkspaceController
+    const checkInstallation = process.platform === 'win32' && controller?.Config?.dict?.installationDirectory
+    const nativeDelete = typeof controller?.prototype.deleteSession === 'function'
+    if (checkInstallation || nativeDelete) {
+      await mount('typert-registry')
+      await mount('api-remote-access')
+      await mount('api-workspace-controller', checkInstallation ? { installationDirectory: installation } : {})
+    }
     const search = compression === 'zstd'
     const index = path.join(root, 'test-search.sqlite')
     const useSessionSearch = search && hasSessionSearch
@@ -78,6 +97,8 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
     }
     ctx.provide('webServer', { register(route) {
       assert.equal(route.auth, 'required')
+      assert.equal(route.kind, 'exact')
+      assert.ok(!routes.has(route.path), `duplicate route after reload: ${route.path}`)
       routes.set(route.path, route.handler)
       return () => routes.delete(route.path)
     } })
@@ -95,6 +116,18 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
       ctx.provide('systemPrompt', { context() {}, getContextOrder: () => 1 })
       await mount('working-directory', { defaultDirectory: root })
       await mount('session-environment')
+    }
+    // The 0.4.1-alpha.2 Session Controller forwards workspace/session-deleted
+    // to the Client. Use its real listener, with no models, uploads or peers.
+    const removals = []
+    ctx.on('api-session/removed', sessionId => { removals.push(sessionId) })
+    if (nativeDelete) {
+      ctx.provide('agentDefaultModel', {})
+      ctx.provide('llm', {})
+      ctx.provide('attachments', { imageLimits: { maxImageBytes: 1024 } })
+      ctx.provide('fileUploads', { registerAgentResolver: () => () => {} })
+      ctx.provide('typertGateway', { getPendingRemoteEvents: () => [] })
+      await mount('api-session-controller')
     }
     const regular = path.join(root, 'regular')
     if (phase === 'create') await mkdir(regular)
@@ -129,7 +162,19 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
         const sidecar = path.join(path.dirname(coldLog), `._${path.basename(coldLog)}`)
         await writeFile(finder, 'finder')
         await writeFile(sidecar, 'sidecar')
-        await ctx.plugin(plugin).await()
+        const purge = use(ctx, plugin)
+        await purge
+        if (checkInstallation) {
+          const nested = path.join(installation, 'resources')
+          await mkdir(nested, { recursive: true })
+          const protectedWs = await registry.create(nested, 'pre-existing workspace')
+          const blocked = await request('empty-workspaces', { action: 'preview', workspaceId: protectedWs.id }, 409)
+          assert.equal(blocked.code, 'WORKSPACE_PROTECTED')
+          assert.equal(blocked.token, undefined)
+          assert.equal(await registry.delete(protectedWs.id), true)
+          assert.deepEqual(await readdir(nested), [])
+          console.log(`${compression} installation directory protection: passed`)
+        }
         const deletedEvents = []
         ctx.on('workspace/session-deleted', ({ sessionIds }) => { deletedEvents.push(...sessionIds) })
         // Simulate deletion outside the plugin with one deliberately missing
@@ -316,12 +361,22 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
           }
         }
         assert.ok(deletedEvents.includes(cold) && deletedEvents.includes(first) && deletedEvents.includes(last), JSON.stringify(deletedEvents))
+        for (const sid of [cold, first, last, orphanSub]) {
+          assert.equal(removals.filter(id => id === sid).length, 1, 'exactly one removal per deleted session')
+        }
+        assert.ok(!removals.includes(idle) && !removals.includes(keep))
         assert.equal(await persistence.stat(cold), undefined)
         assert.equal(await readFile(finder, 'utf8'), 'finder')
         assert.equal(await readFile(sidecar, 'utf8'), 'sidecar')
         const idleLog = (await persistence.stat(idle)).location.path
         await writeFile(path.join(path.dirname(idleLog), 'desktop.ini'), 'explorer')
-        assert.ok((await request('scan')).entries.every(row => row.pending))
+        // A Cordis reload must re-register the routes without consuming the
+        // queue. Only the next process may perform the requested deletions.
+        await purge.restart()
+        await purge
+        const reloaded = await request('scan')
+        assert.deepEqual(new Set(reloaded.entries.map(row => row.sessionId)), new Set([idle, project]))
+        assert.ok(reloaded.entries.every(row => row.pending))
         if (typeof registry.deleteSession === 'function') {
           // External permanent deletion via 0.4 workspaceRegistry.deleteSession() clears pending restart state.
           const external = id()
@@ -351,7 +406,12 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
             assert.equal(queuedExt.ok, true, JSON.stringify(queuedExt))
             assert.equal((await persistence.stat(external)).location.kind, 'jsonl')
             assert.equal((await request('scan')).entries.find(e => e.sessionId === external)?.pending, true)
-            await registry.deleteSession(external)
+            if (nativeDelete) {
+              const result = await ctx.workspaceController.deleteSession({ sessionId: external })
+              assert.deepEqual(result.deletedSessionIds, [external])
+              assert.equal(removals.filter(id => id === external).length, 1)
+              console.log(`${compression} native deletion and Session Controller notifications: passed`)
+            } else await registry.deleteSession(external)
             assert.equal((await request('scan')).entries.find(e => e.sessionId === external), undefined)
           } finally {
             stopDispose()
@@ -370,9 +430,10 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
     } else {
       assert.deepEqual(new Set(registry.archivedSessionIds), new Set([idle, project]))
       const idleLog = (await persistence.stat(idle)).location.path
-      await ctx.plugin(plugin).await()
+      await use(ctx, plugin)
       const scan = await request('scan')
       assert.deepEqual(scan.entries, [], JSON.stringify(scan))
+      assert.deepEqual(removals.sort(), [idle, project].sort())
       assert.equal(await persistence.stat(idle), undefined)
       assert.equal(await readFile(path.join(path.dirname(idleLog), 'desktop.ini'), 'utf8'), 'explorer')
       assert.equal(ctx.storageDomain.get('session_projcache').table('sessions').get(idle), undefined)
@@ -417,10 +478,7 @@ async function host(root, phase, [idle, cold, keep, project], compression) {
 async function verifySqlitePersistenceFailClosed(root) {
   const ctx = new Context()
   const routes = new Map()
-  function mount(name, config) {
-    const pkg = installed(`dsh-${name}`)
-    return ctx.plugin(pkg.default ?? pkg, config).await()
-  }
+  const mount = (name, config) => use(ctx, installed(`dsh-${name}`), config)
   async function request(action, body = {}, expectedStatus = 200) {
     const req = Readable.from([Buffer.from(JSON.stringify(body))])
     req.method = 'POST'
@@ -447,7 +505,7 @@ async function verifySqlitePersistenceFailClosed(root) {
     await mount('session-query-sqlite', { path: ':memory:', openAt: 'never' })
     ctx.provide('webServer', { register(route) { routes.set(route.path, route.handler); return () => routes.delete(route.path) } })
     ctx.provide('schedule', {})
-    await ctx.plugin(plugin).await()
+    await use(ctx, plugin)
     const dir = path.join(root, 'proj')
     await mkdir(dir)
     const ws = await ctx.workspaceRegistry.create(dir, 'sqlite-proj')
@@ -472,7 +530,25 @@ async function verifySqlitePersistenceFailClosed(root) {
 
 const temp = await realpath(tmpdir())
 if (process.argv.length === 2) {
-  console.log(`DSH workspace ${installed('dsh-workspace/package.json').version}, Node ${process.version}`)
+  const version = installed('dsh-workspace/package.json').version
+  console.log(`DSH workspace ${version}, Node ${process.version}`)
+  const boot = optionalInstalled('dsh-app-boot')
+  if (boot?.evaluatePluginCompatibility) {
+    const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+    assert.equal(boot.getDshRuntimeVersion(), version)
+    assert.equal(boot.evaluatePluginCompatibility(manifest), undefined)
+    console.log(`DSH ${version} version gate: passed`)
+    if (boot.bundlePatchPaths && boot.loadOverlayPatches && boot.composeEntries) {
+      const dir = path.resolve(import.meta.dirname, '..')
+      const layers = boot.bundlePatchPaths(dir, manifest.dsh.bundle).map(file => boot.loadOverlayPatches('dsh', file))
+      const entries = boot.composeEntries(layers)
+      assert.deepEqual(entries.map(({ id, name }) => [id, name]), [['purge-archived', manifest.name]])
+      const own = createRequire(import.meta.url)
+      assert.equal(own.resolve(`${manifest.name}/client`), path.join(dir, 'client.js'))
+      for (const name of manifest.dsh.client.inject) requireDSH.resolve(`${name}/client`)
+      console.log(`DSH ${version} bundle patch and client entry resolution: passed`)
+    }
+  }
   for (const compression of ['zstd', 'none']) {
     const root = await mkdtemp(path.join(temp, prefix))
     const ids = [id(), id(), id(), id()]

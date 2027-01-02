@@ -1,5 +1,23 @@
 # Changelog / 更新记录
 
+## 1.5.4
+
+### 中文
+
+- 新增归档数量、日志占用和可清理无日志项概览。清理面板适配窄屏和 macOS 顶栏，并显示撤销进度、清理结果和复制失败提示。
+- 确认前可核对工作区、会话 ID 和每条对话的处理方式。筛选隐藏已选对话时禁用「删除所选」；「清理无日志条目」只处理当前筛选结果中的可清理项。
+- 切换空工作区时重置「连同根目录一起删除」选项。保护 DSH 标记的 Windows 桌面安装目录及其子目录，不影响单独删除对话。
+- 在支持内置删除的 DSH 上，插件菜单改为「归档清理选项…」。排除正在删除或已删除的对话，作废涉及这些对话的确认，避免重复发送移除通知。
+- 新增 DSH `0.4.1-alpha.1` 和 `0.4.1-alpha.2` 兼容标记，保持 `engines.dsh` 不变。扩展隔离集成测试，覆盖同进程重载、内置删除和会话移除通知。
+
+### English
+
+- Show archive totals, log size and removable entries without logs. Adapt the panel to narrow windows and the macOS title bar, and show undo progress, cleanup results and clipboard failures.
+- Review the workspace, session ID and action for each chat before confirming. Disable **Delete selected** when filters hide selected chats, and limit missing-log cleanup to eligible filtered results.
+- Reset the root-removal option when switching empty workspaces. Protect the Windows Desktop installation directory identified by DSH and its subdirectories without blocking chat-only deletion.
+- Show **Archive cleanup options…** alongside native **Delete**. Exclude deleting or deleted chats, invalidate overlapping confirmations and avoid duplicate removal notices.
+- Add compatibility markers for DSH `0.4.1-alpha.1` and `0.4.1-alpha.2` without changing `engines.dsh`. Extend isolated integration tests for same-process reloads, native deletion and session removal notifications.
+
 ## 1.5.3
 
 ### 中文

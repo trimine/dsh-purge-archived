@@ -1,6 +1,6 @@
 {
   "name": "dsh-purge-archived",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "description": "Delete archived DSH chats, sync local search and clean deleted-chat residue or orphan subagent logs. Optionally empty or remove a dedicated or empty workspace.",
   "icon": "icon.svg",
   "author": "trimine",
@@ -94,7 +94,9 @@
         "0.3.0-rc.5": "compatible",
         "0.4.0-alpha.1": "compatible",
         "0.4.0-rc.1": "compatible",
-        "0.4.0-rc.2": "compatible"
+        "0.4.0-rc.2": "compatible",
+        "0.4.1-alpha.1": "compatible",
+        "0.4.1-alpha.2": "compatible"
       }
     }
   },
